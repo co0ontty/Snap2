@@ -15,7 +15,7 @@ permissions:
 jobs:
   build:
     name: Build DMG and publish Release
-    runs-on: macos-14
+    runs-on: macos-latest
 
     steps:
       - name: Checkout
