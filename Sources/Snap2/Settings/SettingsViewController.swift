@@ -32,7 +32,7 @@ final class SettingsViewController: NSViewController {
     private var qualitySlider: NSSlider?
     private var qualityValueLabel: NSTextField?
     private var qualityRow: NSView?
-    private var hoverEnhanceStatusLabel: NSTextField?
+    private var hoverStatusBadge: StatusPillBadge?
     private var hoverEnhanceButton: NSButton?
 
     // 快捷键设置控件（按 Action 索引，方便重置时刷新对应行）
@@ -47,11 +47,12 @@ final class SettingsViewController: NSViewController {
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 540))
+        // 使用 FlippedView 确保在 NSScrollView 内从顶部开始自然排布
+        let container = FlippedView(frame: NSRect(x: 0, y: 0, width: 520, height: 500))
         container.wantsLayer = true
         self.view = container
 
-        // 标题
+        // 页面大标题 + 副标题
         let (header, subtitle) = headerStrings()
         let titleLabel = NSTextField(labelWithString: header)
         titleLabel.font = Layout.titleFont
@@ -68,12 +69,12 @@ final class SettingsViewController: NSViewController {
         container.addSubview(subtitleLabel)
 
         // 内容容器
-        let content = NSView()
+        let content = FlippedView()
         content.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(content)
 
         NSLayoutConstraint.activate([
-            titleLabel.topAnchor.constraint(equalTo: container.topAnchor, constant: 36),
+            titleLabel.topAnchor.constraint(equalTo: container.topAnchor, constant: 34),
             titleLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Layout.contentInset),
             titleLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Layout.contentInset),
 
@@ -81,10 +82,9 @@ final class SettingsViewController: NSViewController {
             subtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             subtitleLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
 
-            content.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 24),
+            content.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 20),
             content.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Layout.contentInset),
             content.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Layout.contentInset),
-            // 高度由内容驱动（配合外层 NSScrollView 滚动），不再依赖固定窗口高度
             content.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -Layout.contentInset),
         ])
 
@@ -97,36 +97,78 @@ final class SettingsViewController: NSViewController {
 
     private func headerStrings() -> (String, String) {
         switch settingsType {
-        case .general: return ("通用", "管理保存位置、文件格式与默认行为")
-        case .hotkey:  return ("快捷键", "自定义触发区域截图的全局快捷键")
-        case .about:   return ("关于 Snap²", "应用信息与项目说明")
+        case .general: return ("通用", "管理启动方式、导出格式与默认行为")
+        case .hotkey:  return ("快捷键", "自定义区域截图与区域录屏的全局快捷键")
+        case .about:   return ("关于 \(AppInfo.name)", "应用版本与运行环境信息")
         }
     }
 
-    // MARK: - 分区列表容器（扁平：分区标题 + 行 + 细分隔线）
+    // MARK: - 内嵌分组卡片（对标 macOS System Settings）
 
-    /// 新建一个分区。返回纵向栈，行之间用 1px hairline 分隔。
-    private func makeSection(title: String, in parent: NSView) -> NSStackView {
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.spacing = 0
-        stack.alignment = .leading
-        stack.distribution = .fill
-        stack.translatesAutoresizingMaskIntoConstraints = false
+    /// 创建「分区标题 + GroupedCardView」结构，把传入行按顺序装进卡片并自动插入内缩分隔线。
+    private func makeGroupedSection(title: String?, rows: [NSView]) -> NSView {
+        let wrapper = NSStackView()
+        wrapper.orientation = .vertical
+        wrapper.spacing = Layout.sectionTitleGap
+        wrapper.alignment = .leading
+        wrapper.translatesAutoresizingMaskIntoConstraints = false
 
-        let titleLabel = NSTextField(labelWithString: title)
-        titleLabel.font = Layout.sectionFont
-        titleLabel.textColor = .secondaryLabelColor
-        titleLabel.backgroundColor = .clear
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        stack.addArrangedSubview(titleLabel)
-        stack.setCustomSpacing(4, after: titleLabel)
+        if let title = title {
+            let titleLabel = NSTextField(labelWithString: title)
+            titleLabel.font = Layout.sectionFont
+            titleLabel.textColor = .secondaryLabelColor
+            titleLabel.backgroundColor = .clear
+            titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        parent.addSubview(stack)
-        return stack
+            // 分区标题轻微右移 4pt，与卡片内部内容视觉对齐
+            let headerContainer = NSView()
+            headerContainer.translatesAutoresizingMaskIntoConstraints = false
+            headerContainer.addSubview(titleLabel)
+            NSLayoutConstraint.activate([
+                titleLabel.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: 4),
+                titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: headerContainer.trailingAnchor),
+                titleLabel.topAnchor.constraint(equalTo: headerContainer.topAnchor),
+                titleLabel.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor),
+            ])
+            wrapper.addArrangedSubview(headerContainer)
+            headerContainer.widthAnchor.constraint(equalTo: wrapper.widthAnchor).isActive = true
+        }
+
+        let card = GroupedCardView()
+        card.translatesAutoresizingMaskIntoConstraints = false
+
+        let rowsStack = NSStackView()
+        rowsStack.orientation = .vertical
+        rowsStack.spacing = 0
+        rowsStack.alignment = .leading
+        rowsStack.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(rowsStack)
+
+        NSLayoutConstraint.activate([
+            rowsStack.topAnchor.constraint(equalTo: card.topAnchor),
+            rowsStack.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+            rowsStack.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            rowsStack.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+        ])
+
+        for (i, row) in rows.enumerated() {
+            if i < rows.count - 1 {
+                attachInsetSeparator(to: row)
+            }
+            rowsStack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: rowsStack.widthAnchor).isActive = true
+        }
+
+        wrapper.addArrangedSubview(card)
+        card.widthAnchor.constraint(equalTo: wrapper.widthAnchor).isActive = true
+        return wrapper
     }
 
-    private func makeRow(label: String, control: NSView) -> NSView {
+    private func makeRow(label: String,
+                         subtitle: String? = nil,
+                         leadingIcon: NSView? = nil,
+                         control: NSView) -> NSView
+    {
         let row = NSView()
         row.translatesAutoresizingMaskIntoConstraints = false
 
@@ -134,43 +176,64 @@ final class SettingsViewController: NSViewController {
         titleLabel.font = Layout.rowFont
         titleLabel.textColor = .labelColor
         titleLabel.backgroundColor = .clear
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        row.addSubview(titleLabel)
+        titleLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+
+        let textStack = NSStackView()
+        textStack.orientation = .vertical
+        textStack.spacing = 2
+        textStack.alignment = .leading
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+        textStack.addArrangedSubview(titleLabel)
+
+        if let subtitle = subtitle {
+            let subLabel = NSTextField(labelWithString: subtitle)
+            subLabel.font = Layout.rowDetailFont
+            subLabel.textColor = .secondaryLabelColor
+            subLabel.backgroundColor = .clear
+            subLabel.lineBreakMode = .byTruncatingTail
+            textStack.addArrangedSubview(subLabel)
+        }
+
+        row.addSubview(textStack)
 
         control.translatesAutoresizingMaskIntoConstraints = false
         row.addSubview(control)
 
-        NSLayoutConstraint.activate([
-            titleLabel.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-            titleLabel.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+        var constraints: [NSLayoutConstraint] = [
+            textStack.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: control.leadingAnchor, constant: -14),
 
-            control.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            control.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -Layout.cardPaddingX),
             control.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-        ])
-        row.heightAnchor.constraint(equalToConstant: Layout.rowHeight).isActive = true
+        ]
+
+        if let icon = leadingIcon {
+            icon.translatesAutoresizingMaskIntoConstraints = false
+            row.addSubview(icon)
+            constraints.append(contentsOf: [
+                icon.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: Layout.cardPaddingX),
+                icon.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+                textStack.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 11),
+            ])
+        } else {
+            constraints.append(
+                textStack.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: Layout.cardPaddingX)
+            )
+        }
+
+        let height: CGFloat = subtitle != nil ? Layout.subtitleRowHeight : Layout.rowHeight
+        constraints.append(row.heightAnchor.constraint(equalToConstant: height))
+        NSLayoutConstraint.activate(constraints)
         return row
     }
 
-    /// 把若干行装进分区栈。
-    /// 分隔线是每一行自己的底部子视图（最后一行除外），随行整体隐藏——
-    /// 「JPEG 质量」行在 PNG 格式下隐藏时，不会残留悬空分隔线或空隙。
-    private func addRows(_ rows: [NSView], to stack: NSStackView) {
-        for (i, row) in rows.enumerated() {
-            if i < rows.count - 1 {
-                attachSeparator(to: row)
-            }
-            stack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        }
-    }
-
-    private func attachSeparator(to row: NSView) {
-        let sep = AppearanceAwareDivider()
+    private func attachInsetSeparator(to row: NSView) {
+        let sep = AppearanceAwareDivider(alpha: 0.7)
         sep.translatesAutoresizingMaskIntoConstraints = false
         row.addSubview(sep)
         NSLayoutConstraint.activate([
-            sep.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-            sep.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            sep.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: Layout.cardPaddingX),
+            sep.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -Layout.cardPaddingX),
             sep.bottomAnchor.constraint(equalTo: row.bottomAnchor),
             sep.heightAnchor.constraint(equalToConstant: 1),
         ])
@@ -182,20 +245,26 @@ final class SettingsViewController: NSViewController {
         let defaults = UserDefaults.standard
 
         // —— 分区 1: 启动 ——
-        let section1 = makeSection(title: "启动", in: parent)
-
         let toggle = NSSwitch()
+        toggle.controlSize = .small
         toggle.state = LaunchAtLogin.isEnabled ? .on : .off
+        toggle.isEnabled = LaunchAtLogin.isSupported
+        if !LaunchAtLogin.isSupported {
+            toggle.toolTip = "应用内开关需要 macOS 13；可在系统偏好设置 → 用户与群组 → 登录项中手动添加 Snap²"
+        }
         toggle.target = self
         toggle.action = #selector(launchAtLoginChanged(_:))
         launchAtLoginSwitch = toggle
-        let row1 = makeRow(label: "开机自启动", control: toggle)
-        addRows([row1], to: section1)
+        let rowLaunch = makeRow(
+            label: LaunchAtLogin.isSupported ? "开机自启动" : "开机自启动（macOS 13+）",
+            subtitle: LaunchAtLogin.isSupported
+                ? "登录 macOS 时自动在菜单栏运行，按 ⌘W 可快速关闭本窗口"
+                : "可在系统偏好设置 → 用户与群组 → 登录项中手动添加",
+            control: toggle
+        )
+        let section1 = makeGroupedSection(title: "启动", rows: [rowLaunch])
 
-        // —— 分区 2: 截图 ——
-        let section2 = makeSection(title: "截图", in: parent)
-
-        // 保存位置：原生 NSPathControl 展示 + 选择按钮
+        // —— 分区 2: 截图与导出 ——
         let currentPath = defaults.string(forKey: UDKey.saveDirectory)
             ?? NSSearchPathForDirectoriesInDomains(.desktopDirectory, .userDomainMask, true).first
             ?? "~/Desktop"
@@ -204,11 +273,10 @@ final class SettingsViewController: NSViewController {
         pathControl.controlSize = .small
         pathControl.pathStyle = .standard
         pathControl.url = URL(fileURLWithPath: currentPath)
-        // 完整路径作为 tooltip，让长路径用户 hover 即可看清。
         pathControl.toolTip = currentPath
         savePathControl = pathControl
 
-        let chooseBtn = NSButton(title: "选择…", target: self, action: #selector(chooseSaveDirectory(_:)))
+        let chooseBtn = NSButton(title: "更改…", target: self, action: #selector(chooseSaveDirectory(_:)))
         chooseBtn.bezelStyle = .rounded
         chooseBtn.controlSize = .small
 
@@ -219,18 +287,19 @@ final class SettingsViewController: NSViewController {
         pathControl.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         pathControl.widthAnchor.constraint(lessThanOrEqualToConstant: 260).isActive = true
 
-        let row2a = makeRow(label: "保存位置", control: pathStack)
+        let rowPath = makeRow(label: "保存位置", control: pathStack)
 
         // 图片格式
         let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-        popup.addItems(withTitles: ["PNG", "JPEG"])
+        popup.addItems(withTitles: ["PNG（无损）", "JPEG（压缩）"])
         let savedFormat = defaults.string(forKey: UDKey.imageFormat) ?? "png"
         popup.selectItem(at: savedFormat == "jpeg" ? 1 : 0)
         popup.target = self
         popup.action = #selector(formatChanged(_:))
         popup.controlSize = .regular
+        popup.widthAnchor.constraint(greaterThanOrEqualToConstant: 148).isActive = true
         formatPopup = popup
-        let row2b = makeRow(label: "图片格式", control: popup)
+        let rowFormat = makeRow(label: "图片格式", control: popup)
 
         // JPEG 质量
         let savedQuality = defaults.object(forKey: UDKey.jpegQuality) != nil
@@ -239,25 +308,25 @@ final class SettingsViewController: NSViewController {
         let slider = NSSlider(value: savedQuality, minValue: 0.1, maxValue: 1.0,
                               target: self, action: #selector(qualitySliderChanged(_:)))
         slider.controlSize = .small
-        slider.widthAnchor.constraint(equalToConstant: 140).isActive = true
+        slider.widthAnchor.constraint(equalToConstant: 132).isActive = true
         qualitySlider = slider
 
         let valLabel = NSTextField(labelWithString: "\(Int(savedQuality * 100))%")
-        valLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        valLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         valLabel.textColor = .secondaryLabelColor
         valLabel.backgroundColor = .clear
         valLabel.alignment = .right
-        valLabel.widthAnchor.constraint(equalToConstant: 40).isActive = true
+        valLabel.widthAnchor.constraint(equalToConstant: 38).isActive = true
         qualityValueLabel = valLabel
 
         let qualityStack = NSStackView(views: [slider, valLabel])
         qualityStack.orientation = .horizontal
-        qualityStack.spacing = 10
+        qualityStack.spacing = 8
         qualityStack.alignment = .centerY
 
-        let row2c = makeRow(label: "JPEG 质量", control: qualityStack)
-        qualityRow = row2c
-        row2c.isHidden = !(savedFormat == "jpeg")
+        let rowQuality = makeRow(label: "JPEG 质量", control: qualityStack)
+        qualityRow = rowQuality
+        rowQuality.isHidden = !(savedFormat == "jpeg")
 
         // 回车键行为
         let enterPopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -265,46 +334,52 @@ final class SettingsViewController: NSViewController {
         enterPopup.selectItem(at: EnterAction.current == .save ? 1 : 0)
         enterPopup.target = self
         enterPopup.action = #selector(enterActionChanged(_:))
-        let row2d = makeRow(label: "回车键行为", control: enterPopup)
+        enterPopup.widthAnchor.constraint(greaterThanOrEqualToConstant: 148).isActive = true
+        let rowEnter = makeRow(
+            label: "回车键行为",
+            subtitle: "标注完成后按下 Enter 执行的默认操作",
+            control: enterPopup
+        )
 
-        addRows([row2a, row2b, row2c, row2d], to: section2)
+        let section2 = makeGroupedSection(title: "截图与导出", rows: [rowPath, rowFormat, rowQuality, rowEnter])
 
         // —— 分区 3: 高级 ——
-        let section3 = makeSection(title: "高级", in: parent)
-
         let betaToggle = NSSwitch()
+        betaToggle.controlSize = .small
         betaToggle.state = defaults.bool(forKey: UDKey.betaUpdates) ? .on : .off
         betaToggle.target = self
         betaToggle.action = #selector(betaUpdatesChanged(_:))
-        let row3 = makeRow(label: "更新 Beta 版本", control: betaToggle)
+        let rowBeta = makeRow(
+            label: "订阅 Beta 更新",
+            subtitle: "提前接收最新修复与功能预览构建",
+            control: betaToggle
+        )
 
-        // —— 悬停保持增强（归入高级分区）——
-        // 授权辅助功能（或输入监控）后，CaptureManager 的修饰键预冻结监听才能收到
-        // 其它 app 的 flagsChanged——按下快捷键那一刻仍悬停着的 tooltip / hover 卡片
-        // 会被"抢跑冻结"完整保留进截图。未授权时核心截图功能不受影响，只是抢跑不生效。
-        let hoverStatus = NSTextField(labelWithString: Self.isHoverEnhanceAvailable ? "已启用" : "未启用")
-        hoverStatus.font = NSFont.systemFont(ofSize: 12)
-        hoverStatus.textColor = .secondaryLabelColor
-        hoverStatus.backgroundColor = .clear
-        hoverEnhanceStatusLabel = hoverStatus
+        let available = Self.isHoverEnhanceAvailable
+        let badge = StatusPillBadge(active: available)
+        hoverStatusBadge = badge
 
         let authorizeBtn = NSButton(title: "去授权…", target: self,
                                     action: #selector(authorizeHoverEnhance(_:)))
         authorizeBtn.bezelStyle = .rounded
         authorizeBtn.controlSize = .small
-        authorizeBtn.isHidden = Self.isHoverEnhanceAvailable
+        authorizeBtn.isHidden = available
         hoverEnhanceButton = authorizeBtn
 
-        let hoverStack = NSStackView(views: [hoverStatus, authorizeBtn])
+        let hoverStack = NSStackView(views: [badge, authorizeBtn])
         hoverStack.orientation = .horizontal
-        hoverStack.spacing = 10
+        hoverStack.spacing = 8
         hoverStack.alignment = .centerY
 
-        let row1b = makeRow(label: "悬停保持增强", control: hoverStack)
+        let rowHover = makeRow(
+            label: "悬停保持增强",
+            subtitle: "按键瞬间预冻结画面，保留悬停提示与展开菜单",
+            control: hoverStack
+        )
 
-        addRows([row3, row1b], to: section3)
+        let section3 = makeGroupedSection(title: "高级", rows: [rowBeta, rowHover])
 
-        // —— 整体布局 ——
+        // —— 整体纵向排布 ——
         let mainStack = NSStackView(views: [section1, section2, section3])
         mainStack.orientation = .vertical
         mainStack.spacing = Layout.sectionGap
@@ -327,23 +402,33 @@ final class SettingsViewController: NSViewController {
     // MARK: - 快捷键设置
 
     private func setupHotkeySettings(in parent: NSView) {
-        // 一个 action 一个分区：录制行 + 分隔 + 恢复默认行
-        let captureSection = makeHotkeySection(action: .capture,
-                                                title: "区域截图",
-                                                defaultHint: "⌃⇧A")
-        let recordSection = makeHotkeySection(action: .record,
-                                               title: "区域录屏",
-                                               defaultHint: "⌃⇧R")
+        let captureRow = makeHotkeyRow(
+            action: .capture,
+            symbol: "crop",
+            tint: .controlAccentColor,
+            title: "区域截图",
+            subtitle: "拖拽框选屏幕区域并直接进入即时标注",
+            defaultHint: "⌃⇧A"
+        )
+        let recordRow = makeHotkeyRow(
+            action: .record,
+            symbol: "record.circle",
+            tint: .systemRed,
+            title: "区域录屏",
+            subtitle: "框选录制区域；录制中再次按下即可停止",
+            defaultHint: "⌃⇧R"
+        )
+        let globalSection = makeGroupedSection(title: "全局快捷键", rows: [captureRow, recordRow])
 
-        // 提示
+        // 录制提示
         let hintIcon = NSImageView()
         hintIcon.image = NSImage(systemSymbolName: "info.circle", accessibilityDescription: nil)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .regular))
         hintIcon.contentTintColor = .tertiaryLabelColor
         hintIcon.translatesAutoresizingMaskIntoConstraints = false
 
-        let hint = NSTextField(labelWithString: "点击录制框后按下新的快捷键组合，按 Esc 取消。")
-        hint.font = NSFont.systemFont(ofSize: 11)
+        let hint = NSTextField(labelWithString: "点击右侧按键框后按下新组合（支持 F1–F19），按 Esc 取消。")
+        hint.font = Layout.rowDetailFont
         hint.textColor = .tertiaryLabelColor
         hint.backgroundColor = .clear
 
@@ -351,12 +436,23 @@ final class SettingsViewController: NSViewController {
         hintStack.orientation = .horizontal
         hintStack.spacing = 6
         hintStack.alignment = .centerY
-        hintStack.translatesAutoresizingMaskIntoConstraints = false
+        hintStack.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 0)
 
-        // 主栈
-        let mainStack = NSStackView(views: [captureSection, recordSection, hintStack])
+        // 内置快捷键速查：双列三行紧凑卡片，所有 6 项一屏完整呈现
+        let shortcutGridRows: [((String, String), (String, String))] = [
+            (("切换标注工具", "1 – 7"), ("钉在桌面", "⌘ P")),
+            (("撤销上一步", "⌘ Z"),   ("完成回车操作", "↩")),
+            (("保存当前截图", "⌘ S"),  ("关闭当前窗口", "⌘ W")),
+        ]
+        let refRows = shortcutGridRows.map { left, right in
+            makeDualShortcutRow(left: left, right: right)
+        }
+        let refSection = makeGroupedSection(title: "标注与窗口快捷键", rows: refRows)
+
+        let mainStack = NSStackView(views: [globalSection, hintStack, refSection])
         mainStack.orientation = .vertical
-        mainStack.spacing = Layout.sectionGap
+        mainStack.spacing = 10
+        mainStack.setCustomSpacing(20, after: hintStack)
         mainStack.alignment = .leading
         mainStack.translatesAutoresizingMaskIntoConstraints = false
         parent.addSubview(mainStack)
@@ -367,119 +463,185 @@ final class SettingsViewController: NSViewController {
             mainStack.trailingAnchor.constraint(equalTo: parent.trailingAnchor),
             mainStack.bottomAnchor.constraint(equalTo: parent.bottomAnchor),
 
-            captureSection.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
-            recordSection.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
+            globalSection.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
+            refSection.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
         ])
     }
 
-    /// 单个 action 的分区：录制行 + 分隔 + 重置行。
-    /// - Parameters:
-    ///   - action: 要绑定的 HotkeyManager.Action
-    ///   - title: 分区标题（"区域截图"/"区域录屏"）
-    ///   - defaultHint: 重置按钮提示中显示的默认组合
-    private func makeHotkeySection(action: HotkeyManager.Action,
-                                   title: String,
-                                   defaultHint: String) -> NSView {
-        // 临时挂到 self.view；后续由 mainStack.addArrangedSubview 重新 parent
-        let section = makeSection(title: title, in: view)
+    private func makeHotkeyRow(action: HotkeyManager.Action,
+                               symbol: String,
+                               tint: NSColor,
+                               title: String,
+                               subtitle: String,
+                               defaultHint: String) -> NSView
+    {
+        let badge = TintedIconBadge(symbol: symbol, tint: tint, size: 30, symbolPointSize: 14, cornerRadius: 7)
 
-        // 录制行（尺寸由下方约束决定）
         let recorder = HotkeyRecorderView(action: action)
         recorder.translatesAutoresizingMaskIntoConstraints = false
-        recorder.widthAnchor.constraint(equalToConstant: 220).isActive = true
-        recorder.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        recorder.widthAnchor.constraint(equalToConstant: 148).isActive = true
+        recorder.heightAnchor.constraint(equalToConstant: 28).isActive = true
         recorder.onHotkeyRecorded = { [weak self] keyCode, modifiers in
             self?.hotkeyDidRecord(action: action, keyCode: keyCode, modifiers: modifiers)
         }
         hotkeyRecorderViews[action] = recorder
-        let recordRow = makeRow(label: "录制新组合", control: recorder)
 
-        // 重置行
-        let resetBtn = NSButton(title: "恢复默认 (\(defaultHint))",
-                                target: self,
-                                action: #selector(resetHotkeyTapped(_:)))
+        let resetBtn = NSButton()
         resetBtn.bezelStyle = .rounded
         resetBtn.controlSize = .small
+        resetBtn.image = NSImage(systemSymbolName: "arrow.counterclockwise", accessibilityDescription: "恢复默认")?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium))
+        resetBtn.imagePosition = .imageOnly
+        resetBtn.title = ""
+        resetBtn.toolTip = "恢复默认 (\(defaultHint))"
         resetBtn.tag = Int(action.rawValue)
-        let resetRow = makeRow(label: "默认设置", control: resetBtn)
+        resetBtn.target = self
+        resetBtn.action = #selector(resetHotkeyTapped(_:))
+        resetBtn.translatesAutoresizingMaskIntoConstraints = false
+        resetBtn.widthAnchor.constraint(equalToConstant: 26).isActive = true
 
-        addRows([recordRow, resetRow], to: section)
+        let controls = NSStackView(views: [recorder, resetBtn])
+        controls.orientation = .horizontal
+        controls.spacing = 6
+        controls.alignment = .centerY
 
-        return section
+        return makeRow(label: title, subtitle: subtitle, leadingIcon: badge, control: controls)
+    }
+
+    /// 双列快捷键速查行（左列 + 细竖分隔线 + 右列）。
+    private func makeDualShortcutRow(left: (String, String), right: (String, String)) -> NSView {
+        let row = NSView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        func makeHalf(_ pair: (String, String)) -> NSView {
+            let half = NSView()
+            half.translatesAutoresizingMaskIntoConstraints = false
+
+            let title = NSTextField(labelWithString: pair.0)
+            title.font = Layout.rowFont
+            title.textColor = .labelColor
+            title.backgroundColor = .clear
+            title.translatesAutoresizingMaskIntoConstraints = false
+            half.addSubview(title)
+
+            let badge = KeycapBadge(text: pair.1)
+            half.addSubview(badge)
+
+            NSLayoutConstraint.activate([
+                title.leadingAnchor.constraint(equalTo: half.leadingAnchor, constant: Layout.cardPaddingX),
+                title.centerYAnchor.constraint(equalTo: half.centerYAnchor),
+                title.trailingAnchor.constraint(lessThanOrEqualTo: badge.leadingAnchor, constant: -8),
+
+                badge.trailingAnchor.constraint(equalTo: half.trailingAnchor, constant: -Layout.cardPaddingX),
+                badge.centerYAnchor.constraint(equalTo: half.centerYAnchor),
+            ])
+            return half
+        }
+
+        let leftHalf = makeHalf(left)
+        let vSep = AppearanceAwareDivider(alpha: 0.65)
+        vSep.translatesAutoresizingMaskIntoConstraints = false
+        let rightHalf = makeHalf(right)
+
+        row.addSubview(leftHalf)
+        row.addSubview(vSep)
+        row.addSubview(rightHalf)
+
+        NSLayoutConstraint.activate([
+            row.heightAnchor.constraint(equalToConstant: 40),
+
+            leftHalf.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+            leftHalf.topAnchor.constraint(equalTo: row.topAnchor),
+            leftHalf.bottomAnchor.constraint(equalTo: row.bottomAnchor),
+
+            vSep.leadingAnchor.constraint(equalTo: leftHalf.trailingAnchor),
+            vSep.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            vSep.widthAnchor.constraint(equalToConstant: 1),
+            vSep.heightAnchor.constraint(equalToConstant: 20),
+
+            rightHalf.leadingAnchor.constraint(equalTo: vSep.trailingAnchor),
+            rightHalf.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            rightHalf.topAnchor.constraint(equalTo: row.topAnchor),
+            rightHalf.bottomAnchor.constraint(equalTo: row.bottomAnchor),
+
+            leftHalf.widthAnchor.constraint(equalTo: rightHalf.widthAnchor),
+        ])
+        return row
     }
 
     // MARK: - 关于
 
     private func setupAboutSection(in parent: NSView) {
-        let header = NSView()
-        header.translatesAutoresizingMaskIntoConstraints = false
-        parent.addSubview(header)
+        // 顶部品牌卡片
+        let heroCard = GroupedCardView()
+        heroCard.translatesAutoresizingMaskIntoConstraints = false
 
         let logo = NSImageView()
-        logo.image = NSApplication.shared.applicationIconImage
+        logo.image = AppInfo.appIcon
         logo.imageScaling = .scaleProportionallyUpOrDown
         logo.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(logo)
+        heroCard.addSubview(logo)
 
-        let appName = NSTextField(labelWithString: "Snap²")
+        let appName = NSTextField(labelWithString: AppInfo.name)
         appName.font = NSFont.systemFont(ofSize: 20, weight: .semibold)
         appName.textColor = .labelColor
         appName.backgroundColor = .clear
 
-        let appVer = NSTextField(labelWithString: "版本 \(AppInfo.version) (\(AppInfo.build))")
-        appVer.font = NSFont.systemFont(ofSize: 11)
-        appVer.textColor = .tertiaryLabelColor
-        appVer.backgroundColor = .clear
+        let verPill = KeycapBadge(text: "v\(AppInfo.version) · Build \(AppInfo.build)")
 
-        let desc = NSTextField(labelWithString: "轻盈快捷的 macOS 截图标注工具，纯 Swift + AppKit 构建，无外部依赖。")
-        desc.font = NSFont.systemFont(ofSize: 12)
+        let nameRow = NSStackView(views: [appName, verPill])
+        nameRow.orientation = .horizontal
+        nameRow.spacing = 8
+        nameRow.alignment = .centerY
+
+        let desc = NSTextField(labelWithString: "轻盈快捷的 macOS 截图、标注与录屏工具，纯 Swift + AppKit 原生构建。")
+        desc.font = Layout.subtitleFont
         desc.textColor = .secondaryLabelColor
         desc.backgroundColor = .clear
-        desc.maximumNumberOfLines = 0
+        desc.maximumNumberOfLines = 2
         desc.lineBreakMode = .byWordWrapping
-        desc.preferredMaxLayoutWidth = 360
 
-        let textStack = NSStackView(views: [appName, appVer, desc])
+        let checkBtn = NSButton(title: "检查更新…", target: self, action: #selector(checkUpdatesTapped))
+        checkBtn.bezelStyle = .rounded
+        checkBtn.controlSize = .small
+
+        let textStack = NSStackView(views: [nameRow, desc, checkBtn])
         textStack.orientation = .vertical
-        textStack.spacing = 4
+        textStack.spacing = 6
+        textStack.setCustomSpacing(10, after: desc)
         textStack.alignment = .leading
         textStack.translatesAutoresizingMaskIntoConstraints = false
-        textStack.setCustomSpacing(10, after: appVer)
-
-        header.addSubview(textStack)
+        heroCard.addSubview(textStack)
 
         NSLayoutConstraint.activate([
-            logo.leadingAnchor.constraint(equalTo: header.leadingAnchor),
-            logo.topAnchor.constraint(equalTo: header.topAnchor),
+            logo.leadingAnchor.constraint(equalTo: heroCard.leadingAnchor, constant: 18),
+            logo.topAnchor.constraint(equalTo: heroCard.topAnchor, constant: 18),
             logo.widthAnchor.constraint(equalToConstant: 64),
             logo.heightAnchor.constraint(equalToConstant: 64),
 
             textStack.leadingAnchor.constraint(equalTo: logo.trailingAnchor, constant: 16),
-            textStack.centerYAnchor.constraint(equalTo: logo.centerYAnchor),
-            textStack.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor),
-
-            header.bottomAnchor.constraint(greaterThanOrEqualTo: logo.bottomAnchor),
+            textStack.topAnchor.constraint(equalTo: heroCard.topAnchor, constant: 16),
+            textStack.trailingAnchor.constraint(equalTo: heroCard.trailingAnchor, constant: -18),
+            textStack.bottomAnchor.constraint(equalTo: heroCard.bottomAnchor, constant: -16),
+            heroCard.bottomAnchor.constraint(greaterThanOrEqualTo: logo.bottomAnchor, constant: 18),
         ])
 
-        // 信息分区
-        let infoSection = makeSection(title: "信息", in: parent)
-
+        // 运行环境分区
         let infoRows: [(String, String)] = [
-            ("系统要求", "macOS 14.0+"),
+            ("系统要求", "macOS 12.3+"),
             ("运行架构", Self.runtimeArchDescription),
             ("捕获引擎", "ScreenCaptureKit"),
         ]
-
-        let rowViews = infoRows.map { item in
+        let rowViews = infoRows.map { item -> NSView in
             let valLabel = NSTextField(labelWithString: item.1)
-            valLabel.font = NSFont.systemFont(ofSize: 12)
+            valLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
             valLabel.textColor = .secondaryLabelColor
             valLabel.backgroundColor = .clear
             return makeRow(label: item.0, control: valLabel)
         }
-        addRows(rowViews, to: infoSection)
+        let infoSection = makeGroupedSection(title: "运行环境", rows: rowViews)
 
-        let mainStack = NSStackView(views: [header, infoSection])
+        let mainStack = NSStackView(views: [heroCard, infoSection])
         mainStack.orientation = .vertical
         mainStack.spacing = Layout.sectionGap
         mainStack.alignment = .leading
@@ -492,7 +654,7 @@ final class SettingsViewController: NSViewController {
             mainStack.trailingAnchor.constraint(equalTo: parent.trailingAnchor),
             mainStack.bottomAnchor.constraint(equalTo: parent.bottomAnchor),
 
-            header.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
+            heroCard.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             infoSection.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
         ])
     }
@@ -541,11 +703,12 @@ final class SettingsViewController: NSViewController {
         let enabled = sender.state == .on
         UserDefaults.standard.set(enabled, forKey: UDKey.betaUpdates)
         NotificationCenter.default.post(name: .betaChannelChanged, object: nil)
-        // 通道变化后立刻按新通道拉一次：覆盖菜单栏角标 / 设置窗口"升级"胶囊的旧缓存
         UpdateChecker.shared.invalidateCacheForChannelChange()
-        UpdateChecker.shared.checkManually { _ in
-            // alert 流程交给菜单栏控制器（监听 .updateAvailable）；此处只触发拉取
-        }
+        UpdateChecker.shared.checkManually { _ in }
+    }
+
+    @objc private func checkUpdatesTapped() {
+        NotificationCenter.default.post(name: .updateCheckRequested, object: nil)
     }
 
     // MARK: - 悬停保持增强
@@ -556,7 +719,6 @@ final class SettingsViewController: NSViewController {
     }
 
     @objc private func authorizeHoverEnhance(_ sender: NSButton) {
-        // from 传 nil 直接淡入（与 ensureScreenCapturePermission 的引导一致）
         PermissionAssistant.shared.present(
             panel: .accessibility,
             from: nil,
@@ -569,7 +731,7 @@ final class SettingsViewController: NSViewController {
 
     private func refreshHoverEnhanceRow() {
         let available = Self.isHoverEnhanceAvailable
-        hoverEnhanceStatusLabel?.stringValue = available ? "已启用" : "未启用"
+        hoverStatusBadge?.setActive(available)
         hoverEnhanceButton?.isHidden = available
     }
 
@@ -587,10 +749,9 @@ final class SettingsViewController: NSViewController {
             switch err {
             case .conflict(let occupiedBy):
                 let occupiedName = HotkeyManager.displayName(for: occupiedBy)
-                // 把录制框的显示回滚为当前真实热键，并闪红提示
                 hotkeyRecorderViews[action]?.resetDisplay()
                 hotkeyRecorderViews[action]?.flashConflict(
-                    message: "该组合已被「\(occupiedName)」占用"
+                    message: "已被「\(occupiedName)」占用"
                 )
             }
         }
@@ -603,29 +764,146 @@ final class SettingsViewController: NSViewController {
         case .success:
             hotkeyRecorderViews[action]?.resetDisplay()
         case .failure(.conflict(let occupiedBy)):
-            // 极少见：用户把另一个 action 改成了"我的默认值"。提示而不静默重置失败。
             let name = HotkeyManager.displayName(for: occupiedBy)
             hotkeyRecorderViews[action]?.flashConflict(
-                message: "默认组合已被「\(name)」占用"
+                message: "已被「\(name)」占用"
             )
         }
     }
-
 }
 
-// MARK: - 快捷键录制视图（扁平系统风）
+// MARK: - 状态指示胶囊（已启用 / 未启用）
+
+private final class StatusPillBadge: NSView {
+    private let dot = NSView()
+    private let label = NSTextField(labelWithString: "")
+    private var isActive: Bool
+
+    init(active: Bool) {
+        self.isActive = active
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.cornerCurve = .continuous
+
+        dot.translatesAutoresizingMaskIntoConstraints = false
+        dot.wantsLayer = true
+        dot.layer?.cornerRadius = 3
+
+        label.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        label.backgroundColor = .clear
+        label.translatesAutoresizingMaskIntoConstraints = false
+
+        let stack = NSStackView(views: [dot, label])
+        stack.orientation = .horizontal
+        stack.spacing = 5
+        stack.alignment = .centerY
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            dot.widthAnchor.constraint(equalToConstant: 6),
+            dot.heightAnchor.constraint(equalToConstant: 6),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 3),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
+        ])
+
+        refresh()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func setActive(_ active: Bool) {
+        isActive = active
+        refresh()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refresh()
+    }
+
+    private func refresh() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            if isActive {
+                label.stringValue = "已启用"
+                label.textColor = .systemGreen
+                dot.layer?.backgroundColor = NSColor.systemGreen.cgColor
+                layer?.backgroundColor = NSColor.systemGreen.withAlphaComponent(isDark ? 0.16 : 0.12).cgColor
+            } else {
+                label.stringValue = "未启用"
+                label.textColor = .secondaryLabelColor
+                dot.layer?.backgroundColor = NSColor.tertiaryLabelColor.cgColor
+                layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(isDark ? 0.08 : 0.06).cgColor
+            }
+        }
+    }
+}
+
+// MARK: - 键帽 / 版本徽章
+
+private final class KeycapBadge: NSView {
+    private let label = NSTextField(labelWithString: "")
+
+    init(text: String) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.cornerRadius = 5
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 1
+
+        label.stringValue = text
+        label.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .medium)
+        label.textColor = .secondaryLabelColor
+        label.backgroundColor = .clear
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 7),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -7),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 2.5),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2.5),
+        ])
+        refresh()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refresh()
+    }
+
+    private func refresh() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(isDark ? 0.07 : 0.05).cgColor
+            layer?.borderColor = NSColor.separatorColor.withAlphaComponent(isDark ? 0.45 : 0.6).cgColor
+        }
+    }
+}
+
+// MARK: - 快捷键录制视图
 
 final class HotkeyRecorderView: NSView {
 
     var onHotkeyRecorded: ((UInt32, NSEvent.ModifierFlags) -> Void)?
 
-    /// 该录制器绑定的 Action。控制 setupUI / resetDisplay 拿到的"当前键位"来源；
-    /// 写入仍由外部 onHotkeyRecorded 回调决定，避免双写。
     let action: HotkeyManager.Action
 
     private var isRecording = false
+    private var isHovered = false
     private var displayLabel: NSTextField!
     private var localMonitor: Any?
+    private var trackingArea: NSTrackingArea?
 
     init(action: HotkeyManager.Action) {
         self.action = action
@@ -644,7 +922,8 @@ final class HotkeyRecorderView: NSView {
 
     private func setupUI() {
         wantsLayer = true
-        layer?.cornerRadius = 6
+        layer?.cornerRadius = 7
+        layer?.cornerCurve = .continuous
         layer?.borderWidth = 1
 
         let manager = HotkeyManager.shared
@@ -653,7 +932,7 @@ final class HotkeyRecorderView: NSView {
             carbonModifiers: manager.modifiers(for: action))
 
         displayLabel = NSTextField(labelWithString: currentDisplay)
-        displayLabel.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .medium)
+        displayLabel.font = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .medium)
         displayLabel.backgroundColor = .clear
         displayLabel.alignment = .center
         displayLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -662,10 +941,23 @@ final class HotkeyRecorderView: NSView {
         NSLayoutConstraint.activate([
             displayLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
             displayLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            displayLabel.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 8),
+            displayLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
         ])
 
+        toolTip = "点击修改快捷键"
         applyIdleStyle()
     }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        rebuildHoverTrackingArea(existing: &trackingArea,
+                                 options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect, .cursorUpdate])
+    }
+
+    override func cursorUpdate(with event: NSEvent) { NSCursor.pointingHand.set() }
+    override func mouseEntered(with event: NSEvent) { isHovered = true; if !isRecording { applyIdleStyle() } }
+    override func mouseExited(with event: NSEvent)  { isHovered = false; if !isRecording { applyIdleStyle() } }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -674,8 +966,13 @@ final class HotkeyRecorderView: NSView {
 
     private func applyIdleStyle() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.borderColor = NSColor.separatorColor.cgColor
-            layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+            let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            layer?.borderColor = (isHovered
+                ? NSColor.controlAccentColor.withAlphaComponent(0.55)
+                : NSColor.separatorColor.withAlphaComponent(isDark ? 0.55 : 0.75)).cgColor
+            layer?.backgroundColor = (isHovered
+                ? NSColor.labelColor.withAlphaComponent(isDark ? 0.08 : 0.04)
+                : NSColor.controlBackgroundColor).cgColor
             displayLabel.textColor = .labelColor
         }
     }
@@ -690,7 +987,7 @@ final class HotkeyRecorderView: NSView {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             displayLabel.textColor = .controlAccentColor
             layer?.borderColor = NSColor.controlAccentColor.cgColor
-            layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.08).cgColor
+            layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.10).cgColor
         }
         layer?.borderWidth = 1.5
 
@@ -726,8 +1023,6 @@ final class HotkeyRecorderView: NSView {
                           modifiers.contains(.option) || modifiers.contains(.shift)
 
         let keyCode = UInt32(event.keyCode)
-        // 允许无修饰键的"功能键类"快捷键（F1–F19、媒体键等），它们是合法全局热键。
-        // 普通字母数字 / 符号等仍要求至少一个修饰键，避免误录"按字母 a 就触发截图"。
         if !hasModifier {
             guard Self.isFunctionKey(keyCode: keyCode) else { return }
         }
@@ -738,9 +1033,7 @@ final class HotkeyRecorderView: NSView {
         onHotkeyRecorded?(keyCode, clean)
     }
 
-    /// 是否属于"无需修饰键也允许"的功能键范畴
     private static func isFunctionKey(keyCode: UInt32) -> Bool {
-        // kVK_F* 在 Carbon 头里是 C int，Swift 映射成 Int；直接用 Int 数组避免逐个转。
         let fKeys: [Int] = [
             kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6,
             kVK_F7, kVK_F8, kVK_F9, kVK_F10, kVK_F11, kVK_F12,
@@ -762,7 +1055,7 @@ final class HotkeyRecorderView: NSView {
         displayLabel.stringValue = message
         displayLabel.textColor = .systemRed
         layer?.borderColor = NSColor.systemRed.cgColor
-        layer?.borderWidth = 2
+        layer?.borderWidth = 1.5
         layer?.backgroundColor = NSColor.systemRed.withAlphaComponent(0.10).cgColor
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in

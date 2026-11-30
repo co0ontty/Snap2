@@ -3,26 +3,25 @@ import AppKit
 /// 全局视觉常量。改 token 等于改设计系统。
 ///
 /// 两套体系：
-/// - `Glass`：截图 HUD（工具栏/徽章/Toast/录制面板）——深色毛玻璃 + 扁平填充，
-///   悬浮在任意屏幕内容之上，只保留保证可读性的最少层次。
-/// - `Layout`：设置窗 / 欢迎窗的间距与字号体系。
-/// 界面颜色一律用系统动态色（controlAccentColor / labelColor / separatorColor…），
-/// 自动跟随明暗与用户强调色偏好。
+/// - `Glass`：截图 / 录屏 HUD（工具栏 / 徽章 / Toast / 录制面板 / 权限引导气泡）——
+///   强制 darkAqua 深色毛玻璃 + 连续圆角 + 1px 内描边，确保浅/深色系统与任意屏底之上皆清晰可读。
+/// - `Layout`：设置窗 / 欢迎窗的尺寸、圆角、间距与字号体系，颜色全部使用系统动态色，
+///   自动跟随明暗模式与用户强调色偏好。
 enum Glass {
     // 圆角
-    static let radiusToolbar: CGFloat = 10
+    static let radiusToolbar: CGFloat = 11
     static let radiusButton: CGFloat = 6
-    static let radiusBadge: CGFloat = 6
-    static let radiusCard: CGFloat = 10
+    static let radiusBadge: CGFloat = 7
+    static let radiusCard: CGFloat = 12
 
     // 内描边
     static let strokeWidth: CGFloat = 1.0
-    static let strokeColor = NSColor.white.withAlphaComponent(0.16)
+    static let strokeColor = NSColor.white.withAlphaComponent(0.15)
 
     // 阴影
-    static let shadowColor = NSColor.black.withAlphaComponent(0.35)
-    static let shadowRadius: CGFloat = 12
-    static let shadowOffset = CGSize(width: 0, height: -2)
+    static let shadowColor = NSColor.black.withAlphaComponent(0.38)
+    static let shadowRadius: CGFloat = 14
+    static let shadowOffset = CGSize(width: 0, height: -3)
 
     // 按钮态：无描边、纯填充
     static let hoverFill = NSColor.white.withAlphaComponent(0.12)
@@ -31,11 +30,12 @@ enum Glass {
 
     // 间距
     static let buttonSize: CGFloat = 28
-    static let groupSpacing: CGFloat = 6
+    static let groupSpacing: CGFloat = 4
+    static let sectionSpacing: CGFloat = 8
     static let separatorAlpha: CGFloat = 0.16
 
     // 动画
-    static let animDuration: CFTimeInterval = 0.15
+    static let animDuration: CFTimeInterval = 0.14
 
     static func separator(height: CGFloat) -> NSView {
         let view = NSView()
@@ -48,14 +48,23 @@ enum Glass {
     }
 }
 
-/// 设置窗 / 欢迎窗共用的布局体系：统一边距、行高与字号。
+/// 设置窗 / 欢迎窗共用的布局体系：统一边距、分组卡片、行高与字号。
 enum Layout {
-    /// 内容区左右/顶部边距。
+    /// 设置窗侧边栏宽度。
+    static let sidebarWidth: CGFloat = 204
+    /// 内容区左右/底部边距。
     static let contentInset: CGFloat = 24
-    /// 设置行高。
-    static let rowHeight: CGFloat = 44
+    /// 分组卡片圆角与内边距（对标 macOS System Settings 内嵌分组）。
+    static let cardCornerRadius: CGFloat = 10
+    static let cardPaddingX: CGFloat = 14
+    /// 单行设置高度（仅标题）。
+    static let rowHeight: CGFloat = 42
+    /// 带副标题说明的设置行高度。
+    static let subtitleRowHeight: CGFloat = 52
     /// 分区之间的垂直间距。
-    static let sectionGap: CGFloat = 28
+    static let sectionGap: CGFloat = 18
+    /// 分区标题与下方分组卡片的间距。
+    static let sectionTitleGap: CGFloat = 6
 
     /// 页面大标题。
     static let titleFont = NSFont.systemFont(ofSize: 20, weight: .semibold)
@@ -64,7 +73,9 @@ enum Layout {
     /// 分区标题。
     static let sectionFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
     /// 行主标签。
-    static let rowFont = NSFont.systemFont(ofSize: 13)
+    static let rowFont = NSFont.systemFont(ofSize: 13, weight: .regular)
+    /// 行次级说明文字。
+    static let rowDetailFont = NSFont.systemFont(ofSize: 11, weight: .regular)
 }
 
 enum LineWidthLevel: CGFloat, CaseIterable {

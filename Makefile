@@ -20,6 +20,8 @@ endif
 endif
 endif
 SWIFT_FILES = $(shell find Sources -name "*.swift")
+# 与安装门槛共用一份版本，避免二进制与 Info.plist 漂移。
+MIN_MACOS := $(shell /usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' Resources/Info.plist)
 
 # 默认编译当前机器架构；可显式覆盖：make build ARCH=x86_64
 ARCH ?= $(shell uname -m)
@@ -29,11 +31,12 @@ ARCH ?= $(shell uname -m)
 build:
 	@mkdir -p $(BUILD_DIR)
 	swiftc -o $(BINARY) \
-		-target $(ARCH)-apple-macosx14.0 \
+		-target $(ARCH)-apple-macosx$(MIN_MACOS) \
 		-sdk $(SDK) \
 		-swift-version 5 \
 		-O \
 		$(SWIFT_FILES)
+	@scripts/check_macos_compatibility.sh $(BINARY)
 
 icon:
 	@python3 gen_icon.py

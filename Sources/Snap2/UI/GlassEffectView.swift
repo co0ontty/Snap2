@@ -87,6 +87,7 @@ final class GlassEffectView: NSView {
     private func layoutLayers() {
         guard layer != nil else { return }
         layer?.cornerRadius = cornerRadius
+        layer?.cornerCurve = .continuous
 
         let r = bounds
         CATransaction.begin()
@@ -94,9 +95,9 @@ final class GlassEffectView: NSView {
 
         tintLayer.frame = r
         if let tint = tintColor {
-            tintLayer.backgroundColor = tint.withAlphaComponent(0.20).cgColor
+            tintLayer.backgroundColor = tint.withAlphaComponent(0.22).cgColor
         } else {
-            tintLayer.backgroundColor = NSColor.black.withAlphaComponent(0.16).cgColor
+            tintLayer.backgroundColor = NSColor(white: 0.06, alpha: 0.28).cgColor
         }
 
         // 内描边沿圆角矩形走（缩进 0.5px 让 1px 描边落在内）

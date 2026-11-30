@@ -5,7 +5,7 @@ import PackageDescription
 let package = Package(
     name: "Snap2",
     platforms: [
-        .macOS(.v14)
+        .macOS("12.3")
     ],
     targets: [
         .executableTarget(

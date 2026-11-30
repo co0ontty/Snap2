@@ -1,6 +1,6 @@
 import AppKit
 
-/// 设置窗口 — 原生风：左侧系统侧边栏 + 右侧平铺详情区。
+/// 设置窗口 — 原生 macOS System Settings 风格：左侧毛玻璃侧边栏 + 右侧分组详情区。
 final class SettingsWindowController: NSWindowController {
 
     static let shared = SettingsWindowController()
@@ -10,7 +10,7 @@ final class SettingsWindowController: NSWindowController {
     private let hotkeyVC  = SettingsViewController(settingsType: .hotkey)
     private let aboutVC   = SettingsViewController(settingsType: .about)
 
-    // 侧边栏
+    // 侧边栏与详情容器
     private var sidebarStack: NSStackView!
     private var sidebarItems: [SidebarItemView] = []
     private var detailColumn: NSView!
@@ -40,14 +40,20 @@ final class SettingsWindowController: NSWindowController {
             case .about:   return "info.circle"
             }
         }
+        var selectedIcon: String {
+            switch self {
+            case .general: return "gearshape.fill"
+            case .hotkey:  return "keyboard.fill"
+            case .about:   return "info.circle.fill"
+            }
+        }
     }
 
     private var currentTab: Tab = .general
+    private var hasSelectedInitialTab = false
 
     private init() {
-        // 560 → 620：通用页新增"悬停保持增强"一行（card1 变两行）后，
-        // JPEG 质量行展开的最坏情况会超出旧高度，整体加高让所有分页留有余量。
-        let size = NSSize(width: 860, height: 620)
+        let size = NSSize(width: 760, height: 600)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -60,17 +66,16 @@ final class SettingsWindowController: NSWindowController {
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         window.backgroundColor = .windowBackgroundColor
-        // 内容超长时滚动（详情区套 NSScrollView），窗口可自由缩放
-        window.minSize = NSSize(width: 720, height: 460)
+        window.minSize = NSSize(width: 680, height: 460)
         window.center()
         // 跟随系统明暗
         window.appearance = nil
 
         super.init(window: window)
-        buildLayout(size: size)
+        buildLayout()
         setupUpdateObservers()
         applyInitialUpdateState()
-        select(tab: .general)
+        select(tab: .general, animated: false)
     }
 
     @available(*, unavailable)
@@ -82,11 +87,11 @@ final class SettingsWindowController: NSWindowController {
 
     // MARK: - 布局
 
-    private func buildLayout(size: NSSize) {
+    private func buildLayout() {
         guard let contentView = window?.contentView else { return }
 
         // —— 侧边栏（系统 sidebar 材质）——
-        let sidebarWidth: CGFloat = 232
+        let sidebarWidth = Layout.sidebarWidth
         let sidebar = NSVisualEffectView()
         sidebar.material = .sidebar
         sidebar.blendingMode = .behindWindow
@@ -102,18 +107,18 @@ final class SettingsWindowController: NSWindowController {
         // 侧边栏品牌：App 图标 + 名称
         let brand = NSStackView()
         brand.orientation = .horizontal
-        brand.spacing = 8
+        brand.spacing = 9
         brand.alignment = .centerY
         brand.translatesAutoresizingMaskIntoConstraints = false
 
         let brandIcon = NSImageView()
-        brandIcon.image = NSApplication.shared.applicationIconImage
+        brandIcon.image = AppInfo.appIcon
         brandIcon.imageScaling = .scaleProportionallyUpOrDown
         brandIcon.translatesAutoresizingMaskIntoConstraints = false
         brand.addArrangedSubview(brandIcon)
 
-        let brandTitle = NSTextField(labelWithString: "Snap²")
-        brandTitle.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        let brandTitle = NSTextField(labelWithString: AppInfo.name)
+        brandTitle.font = NSFont.systemFont(ofSize: 14, weight: .semibold)
         brandTitle.textColor = .labelColor
         brandTitle.backgroundColor = .clear
         brand.addArrangedSubview(brandTitle)
@@ -121,24 +126,24 @@ final class SettingsWindowController: NSWindowController {
         sidebar.addSubview(brand)
 
         NSLayoutConstraint.activate([
-            brandIcon.widthAnchor.constraint(equalToConstant: 24),
-            brandIcon.heightAnchor.constraint(equalToConstant: 24),
+            brandIcon.widthAnchor.constraint(equalToConstant: 26),
+            brandIcon.heightAnchor.constraint(equalToConstant: 26),
         ])
 
-        // 菜单
+        // 导航列表
         sidebarStack = NSStackView()
         sidebarStack.orientation = .vertical
-        sidebarStack.spacing = 4
+        sidebarStack.spacing = 3
         sidebarStack.alignment = .leading
         sidebarStack.translatesAutoresizingMaskIntoConstraints = false
         sidebar.addSubview(sidebarStack)
 
         for tab in Tab.allCases {
-            let item = SidebarItemView(icon: tab.icon, title: tab.label)
-            item.onClick = { [weak self] in self?.select(tab: tab) }
+            let item = SidebarItemView(icon: tab.icon, selectedIcon: tab.selectedIcon, title: tab.label)
+            item.onClick = { [weak self] in self?.select(tab: tab, animated: true) }
             item.translatesAutoresizingMaskIntoConstraints = false
-            item.heightAnchor.constraint(equalToConstant: 34).isActive = true
-            item.widthAnchor.constraint(equalToConstant: sidebarWidth - 24).isActive = true
+            item.heightAnchor.constraint(equalToConstant: 32).isActive = true
+            item.widthAnchor.constraint(equalToConstant: sidebarWidth - 20).isActive = true
             sidebarStack.addArrangedSubview(item)
             sidebarItems.append(item)
         }
@@ -153,19 +158,15 @@ final class SettingsWindowController: NSWindowController {
 
         let footer = NSStackView(views: [versionButton, upgradePill])
         footer.orientation = .horizontal
-        footer.spacing = 8
+        footer.spacing = 6
         footer.alignment = .centerY
         footer.translatesAutoresizingMaskIntoConstraints = false
         sidebar.addSubview(footer)
 
-        // —— 详情列（贴左、限宽、可滚动）——
-        // 内容列限宽与系统设置一致：行控件不贴到窗口右缘，缩放窗口时观感稳定。
-        // 宽度必须"确定"：只有两个 <=（限宽 648 / 不越过窗口右缘）时解不唯一，
-        // 缩放或重启都可能解出塌缩宽度（表现为内容只剩一半）。
-        // 用一条 999 优先级的右缘等式把宽度尽量顶满——999 压过 scrollview 的
-        // 内容拥抱（250，否则两者同为 250 会平局掷硬币），又让位于两条 1000
-        // 级上限，最终宽度恒等于 min(648, 可用宽度)，数学上唯一。
-        let maxColumnWidth: CGFloat = 648
+        // —— 详情列 ——
+        // 用 999 优先级右缘等式 + 1000 级上限保证内容列在窗口拉宽时保持阅读宽度，
+        // 又不会与 NSScrollView 拥抱优先级平局导致塌缩。
+        let maxColumnWidth: CGFloat = 600
         detailColumn = NSView()
         detailColumn.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(detailColumn)
@@ -176,7 +177,7 @@ final class SettingsWindowController: NSWindowController {
             detailColumn.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
             detailColumn.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor),
             detailColumn.widthAnchor.constraint(lessThanOrEqualToConstant: maxColumnWidth),
-            detailColumn.widthAnchor.constraint(greaterThanOrEqualToConstant: 360),
+            detailColumn.widthAnchor.constraint(greaterThanOrEqualToConstant: 380),
             stretchToEdge,
             detailColumn.topAnchor.constraint(equalTo: contentView.topAnchor),
             detailColumn.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
@@ -194,22 +195,27 @@ final class SettingsWindowController: NSWindowController {
             divider.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             divider.widthAnchor.constraint(equalToConstant: 1),
 
-            // 给标题让出 titlebar 高度
-            brand.topAnchor.constraint(equalTo: sidebar.topAnchor, constant: 44),
-            brand.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 20),
+            // 避开交通灯区域，与右侧大标题基线和谐对齐
+            brand.topAnchor.constraint(equalTo: sidebar.topAnchor, constant: 42),
+            brand.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 16),
 
-            sidebarStack.topAnchor.constraint(equalTo: brand.bottomAnchor, constant: 18),
-            sidebarStack.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 12),
-            sidebarStack.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -12),
+            sidebarStack.topAnchor.constraint(equalTo: brand.bottomAnchor, constant: 16),
+            sidebarStack.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 10),
+            sidebarStack.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -10),
 
             footer.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor, constant: -14),
-            footer.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 20),
+            footer.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 14),
+            footer.trailingAnchor.constraint(lessThanOrEqualTo: sidebar.trailingAnchor, constant: -10),
         ])
     }
 
     // MARK: - 切换
 
-    private func select(tab: Tab) {
+    private func select(tab: Tab, animated: Bool = true) {
+        if hasSelectedInitialTab && tab == currentTab && detailScrollView != nil {
+            return
+        }
+        hasSelectedInitialTab = true
         currentTab = tab
         for (i, item) in sidebarItems.enumerated() {
             item.setSelected(i == tab.rawValue)
@@ -222,11 +228,7 @@ final class SettingsWindowController: NSWindowController {
         case .about:   vc = aboutVC
         }
 
-        // 换页 = 整体摘掉旧滚动视图。
-        // 旧实现摘的是 documentView.superview——那是 NSClipView（NSScrollView 的
-        // 内部裁剪视图），AppKit 会抛 "removeFromSuperview called for NSScrollView
-        // contentView" 异常。事件回调里该异常被 AppKit 吞掉后 select 半途中断：
-        // 侧边栏高亮已切换、新内容从未挂载、旧滚动视图内部被拆坏 → 内容区空白。
+        // 换页 = 整体摘掉旧滚动视图，并 deactivate 旧适配约束，避免 NSClipView 异常或死约束残留。
         NSLayoutConstraint.deactivate(detailFitConstraints)
         detailFitConstraints = []
         detailScrollView?.removeFromSuperview()
@@ -238,10 +240,11 @@ final class SettingsWindowController: NSWindowController {
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = false
+        scroll.scrollerStyle = .overlay
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
         scroll.drawsBackground = false
-        scroll.verticalScrollElasticity = .none
+        scroll.verticalScrollElasticity = .allowed
         detailColumn.addSubview(scroll)
         scroll.documentView = v
         detailScrollView = scroll
@@ -253,39 +256,58 @@ final class SettingsWindowController: NSWindowController {
             scroll.bottomAnchor.constraint(equalTo: detailColumn.bottomAnchor),
         ])
 
-        // 只做纵向滚动：宽度始终撑满可视区，高度随内容自然生长
-        //（macOS 无 UIScrollView 式 contentLayoutGuide，用 NSClipView 当锚点）
+        // documentView 使用 FlippedView（顶部向下），宽度撑满可视区，高度随内容自然生长
         let fit = [
             v.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             v.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
             v.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-            v.bottomAnchor.constraint(greaterThanOrEqualTo: scroll.contentView.bottomAnchor),
         ]
         NSLayoutConstraint.activate(fit)
         detailFitConstraints = fit
+
+        // 复位滚动位置到顶部
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+
+        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            scroll.alphaValue = 0.0
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.14
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                scroll.animator().alphaValue = 1.0
+            }
+        }
     }
 
     // MARK: - 键盘导航
 
-    /// ↑/↓ 在分页间循环切换，⌘1…⌘3 直达。NSWindowController 在响应链里
-    /// （window 的 delegate 即本控制器），无控件捕获按键时会落到这里。
+    /// ↑/↓ 在分页间循环切换，⌘1…⌘3 直达，⌘W 兜底关闭窗口（常规路径由主菜单 ⌘W 接管）。
     override func keyDown(with event: NSEvent) {
         guard event.window === window else {
             super.keyDown(with: event)
             return
         }
+        let mods = event.modifierFlags
+            .intersection(.deviceIndependentFlagsMask)
+            .subtracting([.capsLock, .numericPad, .function])
         let tabs = Tab.allCases
-        if event.modifierFlags.contains(.command),
-           let digit = event.charactersIgnoringModifiers.flatMap({ Int($0) }),
-           (1...tabs.count).contains(digit) {
-            select(tab: tabs[digit - 1])
-            return
+
+        if mods == .command {
+            if event.charactersIgnoringModifiers?.lowercased() == "w" {
+                window?.performClose(nil)
+                return
+            }
+            if let digit = event.charactersIgnoringModifiers.flatMap({ Int($0) }),
+               (1...tabs.count).contains(digit) {
+                select(tab: tabs[digit - 1], animated: true)
+                return
+            }
         }
         switch event.keyCode {
         case 125: // ↓
-            select(tab: tabs[(currentTab.rawValue + 1) % tabs.count])
+            select(tab: tabs[(currentTab.rawValue + 1) % tabs.count], animated: true)
         case 126: // ↑
-            select(tab: tabs[(currentTab.rawValue - 1 + tabs.count) % tabs.count])
+            select(tab: tabs[(currentTab.rawValue - 1 + tabs.count) % tabs.count], animated: true)
         default:
             super.keyDown(with: event)
         }
@@ -337,17 +359,19 @@ final class SettingsWindowController: NSWindowController {
 
     /// 菜单栏「关于」入口统一跳设置窗的关于页（替代系统 about 面板，避免两套信息）。
     func showAboutPage() {
-        select(tab: .about)
+        select(tab: .about, animated: false)
         showWindow()
     }
 }
 
-// MARK: - 侧边栏单项（扁平：纯图标 + 文字，选中系统强调色平铺）
+// MARK: - 侧边栏单项
 
 final class SidebarItemView: NSView {
 
     var onClick: (() -> Void)?
 
+    private let iconName: String
+    private let selectedIconName: String
     private let bgLayer = CALayer()
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
@@ -357,24 +381,23 @@ final class SidebarItemView: NSView {
     private var isSelected = false
     private var keyObservers: [NSObjectProtocol] = []
 
-    init(icon: String, title: String) {
+    init(icon: String, selectedIcon: String, title: String) {
+        self.iconName = icon
+        self.selectedIconName = selectedIcon
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = true
 
-        bgLayer.cornerRadius = 6
+        bgLayer.cornerRadius = 7
         bgLayer.cornerCurve = .continuous
         layer?.addSublayer(bgLayer)
 
-        if let img = NSImage(systemSymbolName: icon, accessibilityDescription: title) {
-            iconView.image = img.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 14, weight: .regular))
-        }
-        iconView.contentTintColor = .secondaryLabelColor
+        iconView.imageAlignment = .alignCenter
         iconView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(iconView)
 
         titleLabel.stringValue = title
-        titleLabel.font = NSFont.systemFont(ofSize: 13)
+        titleLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
         titleLabel.textColor = .labelColor
         titleLabel.backgroundColor = .clear
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -383,6 +406,8 @@ final class SidebarItemView: NSView {
         NSLayoutConstraint.activate([
             iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 18),
+            iconView.heightAnchor.constraint(equalToConstant: 18),
 
             titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8),
             titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -442,6 +467,14 @@ final class SidebarItemView: NSView {
 
     private func refresh() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
+            let symName = isSelected ? selectedIconName : iconName
+            let weight: NSFont.Weight = isSelected ? .medium : .regular
+            if let img = NSImage(systemSymbolName: symName, accessibilityDescription: titleLabel.stringValue) {
+                iconView.image = img.withSymbolConfiguration(
+                    NSImage.SymbolConfiguration(pointSize: 13.5, weight: weight)
+                )
+            }
+
             CATransaction.begin()
             CATransaction.setAnimationDuration(Glass.animDuration)
 
@@ -453,10 +486,9 @@ final class SidebarItemView: NSView {
                 titleLabel.textColor = emphasized ? .white : .labelColor
                 iconView.contentTintColor = emphasized ? .white : .labelColor
             } else if isHovered {
-                // 中性灰罩层，浅深色模式下都成立
-                bgLayer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.08).cgColor
+                bgLayer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.07).cgColor
                 titleLabel.textColor = .labelColor
-                iconView.contentTintColor = .secondaryLabelColor
+                iconView.contentTintColor = .labelColor
             } else {
                 bgLayer.backgroundColor = NSColor.clear.cgColor
                 titleLabel.textColor = .labelColor
@@ -483,7 +515,7 @@ final class VersionLinkButton: NSView {
         wantsLayer = true
 
         label.stringValue = text
-        label.font = NSFont.systemFont(ofSize: 11)
+        label.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         label.backgroundColor = .clear
         label.alignment = .center
         label.translatesAutoresizingMaskIntoConstraints = false
@@ -583,7 +615,6 @@ final class UpgradePillButton: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     func setLatestVersion(_ v: String) {
-        // 把版本号一并显示，与菜单栏"新版本 v… 可用"的文案对齐。
         label.stringValue = "升级 v\(v)"
         label.sizeToFit()
         invalidateIntrinsicContentSize()
@@ -592,7 +623,6 @@ final class UpgradePillButton: NSView {
     }
 
     override var intrinsicContentSize: NSSize {
-        // 自适应文字宽度：基础 16px padding + label 自身宽度 + icon + 间距
         let textWidth = label.intrinsicContentSize.width
         return NSSize(width: max(60, textWidth + 36), height: 18)
     }
@@ -623,7 +653,6 @@ final class UpgradePillButton: NSView {
 
     private func refresh() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            // 扁平单色，hover 时轻微收紧透明度
             bgLayer.backgroundColor = NSColor.controlAccentColor
                 .withAlphaComponent(isHovered ? 0.85 : 1.0).cgColor
         }

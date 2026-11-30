@@ -42,6 +42,7 @@ cd "$SCRIPT_DIR"
 
 # 版本号取自 Info.plist，避免与脚本常量两处维护漂移
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist 2>/dev/null || echo '0.0.0')"
+MIN_MACOS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' Resources/Info.plist)"
 
 # ──────────────── 环境检查 ────────────────
 check_environment() {
@@ -101,7 +102,7 @@ build_project() {
         echo "  编译 ${arch}..."
         # 不再 tail 截断 stderr，否则 CI 上失败时根因被吞
         swiftc -o "${BUILD_DIR}/${APP_NAME}-${arch}" \
-            -target "${arch}-apple-macosx14.0" \
+            -target "${arch}-apple-macosx${MIN_MACOS}" \
             -sdk "${sdk}" \
             -swift-version 5 \
             -O \
@@ -114,6 +115,7 @@ build_project() {
         "${BUILD_DIR}/${APP_NAME}-x86_64" \
         -output "${BUILD_DIR}/${APP_NAME}-universal"
     lipo -info "${BUILD_DIR}/${APP_NAME}-universal" | sed 's/^/    /'
+    scripts/check_macos_compatibility.sh "${BUILD_DIR}/${APP_NAME}-universal"
     echo ""
 }
 

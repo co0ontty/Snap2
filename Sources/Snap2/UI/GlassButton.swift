@@ -170,8 +170,8 @@ final class GlassColorSwatch: NSButton {
 
     override func layout() {
         super.layout()
-        // 主色点缩进让选中态环可以画在外侧
-        let dotInset: CGFloat = isSelected ? 4 : (isHovered ? 3 : 2)
+        // 主色点：hover 时轻微放大增强反馈，选中时内收以清晰露出白色外环
+        let dotInset: CGFloat = isSelected ? 4 : (isHovered ? 1.5 : 2.5)
         let dotRect = bounds.insetBy(dx: dotInset, dy: dotInset)
         CATransaction.begin()
         CATransaction.setDisableActions(true)

@@ -17,6 +17,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - 生命周期
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        setupMainMenu()
         statusBarController = StatusBarController()
         _ = HotkeyManager.shared
         _ = CaptureManager.shared
@@ -66,6 +67,73 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         HotkeyManager.shared.unregisterHotkey()
+    }
+
+    // MARK: - 主菜单（确保 ⌘W / ⌘M / ⌘, / ⌘Q 在 LSUIElement 应用中也原生生效）
+
+    /// 纯代码启动且 Info.plist 设为 LSUIElement 时，NSApp.mainMenu 默认为空，
+    /// 导致系统标准窗口快捷键（特别是 ⌘W 关闭启动打开的设置/欢迎窗口）无响应。
+    /// 这里只注册窗口与应用级标准菜单，不注册 ⌘Z/⌘C/⌘S/⌘P，避免抢占标注视图的按键。
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        // 应用菜单
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu(title: AppInfo.name)
+        let aboutItem = NSMenuItem(title: "关于 \(AppInfo.name)",
+                                   action: #selector(openAboutFromMenu),
+                                   keyEquivalent: "")
+        aboutItem.target = self
+        appMenu.addItem(aboutItem)
+        appMenu.addItem(.separator())
+
+        let settingsItem = NSMenuItem(title: "设置…",
+                                      action: #selector(openSettingsFromMenu),
+                                      keyEquivalent: ",")
+        settingsItem.target = self
+        appMenu.addItem(settingsItem)
+        appMenu.addItem(.separator())
+
+        appMenu.addItem(NSMenuItem(title: "隐藏 \(AppInfo.name)",
+                                   action: #selector(NSApplication.hide(_:)),
+                                   keyEquivalent: "h"))
+        appMenu.addItem(NSMenuItem(title: "退出 \(AppInfo.name)",
+                                   action: #selector(NSApplication.terminate(_:)),
+                                   keyEquivalent: "q"))
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        // 文件菜单（⌘W 经响应链直达当前 key 窗口的 performClose:）
+        let fileMenuItem = NSMenuItem()
+        let fileMenu = NSMenu(title: "文件")
+        let closeItem = NSMenuItem(title: "关闭窗口",
+                                   action: #selector(NSWindow.performClose(_:)),
+                                   keyEquivalent: "w")
+        closeItem.keyEquivalentModifierMask = .command
+        fileMenu.addItem(closeItem)
+        fileMenuItem.submenu = fileMenu
+        mainMenu.addItem(fileMenuItem)
+
+        // 窗口菜单
+        let windowMenuItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "窗口")
+        let minimizeItem = NSMenuItem(title: "最小化",
+                                      action: #selector(NSWindow.performMiniaturize(_:)),
+                                      keyEquivalent: "m")
+        minimizeItem.keyEquivalentModifierMask = .command
+        windowMenu.addItem(minimizeItem)
+        windowMenuItem.submenu = windowMenu
+        mainMenu.addItem(windowMenuItem)
+
+        NSApp.mainMenu = mainMenu
+    }
+
+    @objc private func openSettingsFromMenu() {
+        SettingsWindowController.shared.showWindow()
+    }
+
+    @objc private func openAboutFromMenu() {
+        SettingsWindowController.shared.showAboutPage()
     }
 
     // MARK: - 欢迎引导

@@ -8,7 +8,8 @@ import QuartzCore
 /// 一份 NSPanel。窗口 level 强制 `.statusBar`，避免 GlassPanel 默认的 `.screenSaver+1`
 /// 把系统设置遮住——用户拖图标时必须看得到目标列表。
 ///
-/// 动画照搬 Permiso：CADisplayLink 每帧推进，位置走二次贝塞尔曲线（小弧度上抛），
+/// 动画照搬 Permiso：macOS 14+ 用 CADisplayLink、12.3–13.x 用主线程 Timer 逐帧推进，
+/// 位置走二次贝塞尔曲线（小弧度上抛），
 /// 进度走临界阻尼 spring（response = 0.72），不是简单的线性插值——这样能模拟"从触发
 /// 按钮飞出、轻盈落到设置下方"的物理感。
 final class PermissionOverlayController: NSWindowController {
@@ -19,7 +20,7 @@ final class PermissionOverlayController: NSWindowController {
     private let launchDampingFraction: Double = 1.0
     private let initialAlpha: CGFloat = 0.9
 
-    private var launchDisplayLink: CADisplayLink?
+    private var invalidateLaunchTicker: (() -> Void)?
     private var launchStartTime: CFTimeInterval = 0
     private var launchFromFrame: NSRect = .zero
     private var launchToFrame: NSRect = .zero
@@ -62,7 +63,8 @@ final class PermissionOverlayController: NSWindowController {
         let targetOrigin = anchoredOrigin(for: settingsFrame, visibleFrame: visibleFrame)
         let targetFrame = NSRect(origin: targetOrigin, size: panelSize)
 
-        guard let source = sourceFrameInScreen, !source.isEmpty else {
+        guard let source = sourceFrameInScreen, !source.isEmpty,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             // 没有起点：直接落位 + 淡入（运行时拦截场景）
             isAnimatingLaunch = false
             window.alphaValue = 0
@@ -86,9 +88,18 @@ final class PermissionOverlayController: NSWindowController {
         window.orderFrontRegardless()
         stepLaunchAnimation()
 
-        let link = window.displayLink(target: self, selector: #selector(displayLinkDidFire(_:)))
-        link.add(to: .main, forMode: .common)
-        launchDisplayLink = link
+        if #available(macOS 14.0, *) {
+            let link = window.displayLink(target: self, selector: #selector(displayLinkDidFire(_:)))
+            link.add(to: .main, forMode: .common)
+            invalidateLaunchTicker = { link.invalidate() }
+        } else {
+            let fps = max(1, window.screen?.maximumFramesPerSecond ?? 60)
+            let timer = Timer(timeInterval: 1.0 / Double(fps), repeats: true) { [weak self] _ in
+                self?.stepLaunchAnimation()
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            invalidateLaunchTicker = { timer.invalidate() }
+        }
     }
 
     /// 系统设置窗口被拖动 / 切换激活 / 切换 Space 后，刷新气泡位置。
@@ -111,7 +122,7 @@ final class PermissionOverlayController: NSWindowController {
 
     // MARK: - 动画
 
-    @objc private func displayLinkDidFire(_ link: CADisplayLink) {
+    @objc private func displayLinkDidFire(_ sender: Any) {
         stepLaunchAnimation()
     }
 
@@ -134,8 +145,8 @@ final class PermissionOverlayController: NSWindowController {
     }
 
     private func stopLaunchAnimation() {
-        launchDisplayLink?.invalidate()
-        launchDisplayLink = nil
+        invalidateLaunchTicker?()
+        invalidateLaunchTicker = nil
     }
 
     /// 临界阻尼弹簧的进度曲线。response = 0.72 对应 SwiftUI 默认 spring 的"中等弹性"。

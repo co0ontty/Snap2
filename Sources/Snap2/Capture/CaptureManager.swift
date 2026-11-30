@@ -289,19 +289,18 @@ final class CaptureManager {
     /// 内联截图：把抓到的 CGImage 直接抛回（保留原始像素分辨率），不做 NSImage 包装。
     /// 上层负责自己持有 CGImage 引用做后续 crop/render，避免 cgImage(forProposedRect:)
     /// 在某些机型/macOS 版本下把高分图重采样回点级分辨率（症状：分辨率特别低 + 模糊）。
-    func captureInline(rect: NSRect, screen: NSScreen, completion: @escaping (CGImage?, NSSize) -> Void) {
-        let mainScreenHeight = NSScreen.screens.first?.frame.height ?? 0
-        let captureRect = CGRect(
-            x: rect.origin.x,
-            y: mainScreenHeight - rect.origin.y - rect.height,
-            width: rect.width,
-            height: rect.height
-        )
+    func captureInline(selectionOnScreen rect: NSRect, screen: NSScreen,
+                       completion: @escaping (CGImage?, NSSize) -> Void) {
+        guard let region = DisplayCaptureRegion(selectionOnScreen: rect,
+                                                screenFrame: screen.frame,
+                                                backingScale: screen.backingScaleFactor) else {
+            completion(nil, rect.size)
+            return
+        }
 
         // NSScreen 非 Sendable，先取出需要的标量再进 Task
         let screenDisplayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
-        let backingScale = screen.backingScaleFactor
-        let pointSize = rect.size
+        let pointSize = region.sourceRect.size
 
         Task {
             do {
@@ -309,7 +308,7 @@ final class CaptureManager {
 
                 guard let scDisplay = content.displays.first(where: { display in
                     display.displayID == screenDisplayID
-                }) ?? content.displays.first else {
+                }) else {
                     await MainActor.run { completion(nil, pointSize) }
                     return
                 }
@@ -325,16 +324,16 @@ final class CaptureManager {
                                               exceptingWindows: [])
 
                 let config = SCStreamConfiguration()
-                config.sourceRect = captureRect
-                config.width = Int(captureRect.width * backingScale)
-                config.height = Int(captureRect.height * backingScale)
+                config.sourceRect = region.sourceRect
+                config.width = region.pixelWidth
+                config.height = region.pixelHeight
                 config.scalesToFit = false
                 config.showsCursor = false
                 // 与全屏冻结路径保持一致，强制广色域+BGRA，避免颜色失真
                 config.colorSpaceName = CGColorSpace.displayP3
                 config.pixelFormat = kCVPixelFormatType_32BGRA
 
-                let cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                let cgImage = try await ScreenImageCapture.captureImage(contentFilter: filter, configuration: config)
                 await MainActor.run {
                     completion(cgImage, pointSize)
                 }

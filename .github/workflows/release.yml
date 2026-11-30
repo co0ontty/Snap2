@@ -132,6 +132,9 @@ jobs:
           echo "self_sign=true" >> "$GITHUB_OUTPUT"
           echo "keychain_path=$KEYCHAIN_PATH" >> "$GITHUB_OUTPUT"
 
+      - name: Check macOS 12.3 API compatibility (both architectures)
+        run: scripts/check_macos_compatibility.sh
+
       - name: Build DMG and ZIP
         env:
           SELF_SIGN_IDENTITY: ${{ steps.import_cert.outputs.self_sign == 'true' && secrets.SELF_SIGN_IDENTITY || '' }}

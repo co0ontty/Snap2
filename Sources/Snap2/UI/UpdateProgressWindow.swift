@@ -12,13 +12,17 @@ final class UpdateProgressWindow: NSWindowController {
 
     init() {
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 380, height: 140),
-            styleMask: [.titled],
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 146),
+            styleMask: [.titled, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        win.title = "Snap² 更新"
+        win.title = "\(AppInfo.name) 更新"
+        win.titleVisibility = .hidden
+        win.titlebarAppearsTransparent = true
+        win.isMovableByWindowBackground = true
         win.isReleasedWhenClosed = false
+        win.backgroundColor = .windowBackgroundColor
         win.level = .floating
         super.init(window: win)
 
@@ -31,46 +35,72 @@ final class UpdateProgressWindow: NSWindowController {
 
     private func buildLayout() {
         guard let content = window?.contentView else { return }
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 10
-        stack.edgeInsets = NSEdgeInsets(top: 18, left: 20, bottom: 18, right: 20)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: content.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-        ])
 
-        titleLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        detailLabel.font = NSFont.systemFont(ofSize: 11)
+        let icon = NSImageView()
+        icon.image = AppInfo.appIcon
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.translatesAutoresizingMaskIntoConstraints = false
+
+        titleLabel.font = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
+        titleLabel.textColor = .labelColor
+        titleLabel.backgroundColor = .clear
+
+        detailLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
         detailLabel.textColor = .secondaryLabelColor
+        detailLabel.backgroundColor = .clear
 
         progress.isIndeterminate = false
         progress.minValue = 0
         progress.maxValue = 1
         progress.style = .bar
         progress.translatesAutoresizingMaskIntoConstraints = false
-        progress.widthAnchor.constraint(equalToConstant: 340).isActive = true
 
-        stack.addArrangedSubview(titleLabel)
-        stack.addArrangedSubview(progress)
-        stack.addArrangedSubview(detailLabel)
+        cancelButton.bezelStyle = .rounded
+        cancelButton.controlSize = .small
+
+        let rightStack = NSStackView(views: [titleLabel, progress, detailLabel])
+        rightStack.orientation = .vertical
+        rightStack.alignment = .leading
+        rightStack.spacing = 7
+        rightStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let headerRow = NSStackView(views: [icon, rightStack])
+        headerRow.orientation = .horizontal
+        headerRow.alignment = .top
+        headerRow.spacing = 14
+        headerRow.translatesAutoresizingMaskIntoConstraints = false
 
         let buttonRow = NSStackView()
         buttonRow.orientation = .horizontal
         buttonRow.alignment = .centerY
-        buttonRow.distribution = .fill
         buttonRow.translatesAutoresizingMaskIntoConstraints = false
         let spacer = NSView()
         spacer.translatesAutoresizingMaskIntoConstraints = false
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         buttonRow.addArrangedSubview(spacer)
         buttonRow.addArrangedSubview(cancelButton)
-        stack.addArrangedSubview(buttonRow)
+
+        let root = NSStackView(views: [headerRow, buttonRow])
+        root.orientation = .vertical
+        root.alignment = .leading
+        root.spacing = 14
+        root.edgeInsets = NSEdgeInsets(top: 26, left: 20, bottom: 16, right: 20)
+        root.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(root)
+
+        NSLayoutConstraint.activate([
+            icon.widthAnchor.constraint(equalToConstant: 42),
+            icon.heightAnchor.constraint(equalToConstant: 42),
+
+            root.topAnchor.constraint(equalTo: content.topAnchor),
+            root.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            root.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            root.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+
+            headerRow.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -40),
+            progress.widthAnchor.constraint(equalTo: rightStack.widthAnchor),
+            buttonRow.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -40),
+        ])
     }
 
     func showCentered() {
@@ -81,12 +111,12 @@ final class UpdateProgressWindow: NSWindowController {
     }
 
     func setDownloading(received: Int64, total: Int64) {
-        titleLabel.stringValue = "正在下载新版本..."
+        titleLabel.stringValue = "正在下载新版本…"
         if total > 0 {
             let ratio = max(0, min(1, Double(received) / Double(total)))
             progress.isIndeterminate = false
             progress.doubleValue = ratio
-            detailLabel.stringValue = "\(formatBytes(received)) / \(formatBytes(total)) (\(Int(ratio * 100))%)"
+            detailLabel.stringValue = "\(formatBytes(received)) / \(formatBytes(total))（\(Int(ratio * 100))%）"
         } else {
             progress.isIndeterminate = true
             progress.startAnimation(nil)
@@ -95,8 +125,8 @@ final class UpdateProgressWindow: NSWindowController {
     }
 
     func setExtracting() {
-        titleLabel.stringValue = "解压中..."
-        detailLabel.stringValue = "正在准备新版本"
+        titleLabel.stringValue = "正在解压更新…"
+        detailLabel.stringValue = "正在准备新版本，请稍候"
         progress.isIndeterminate = true
         progress.startAnimation(nil)
     }

@@ -20,6 +20,16 @@ enum AppInfo {
     static var build: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
     }
+
+    /// 应用图标：优先直接读取 Bundle 内的 AppIcon.icns，避免直接执行二进制或
+    /// LaunchServices 缓存滞后时回退成系统默认空白网格图标。
+    static var appIcon: NSImage {
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let img = NSImage(contentsOf: url) {
+            return img
+        }
+        return NSApplication.shared.applicationIconImage
+    }
 }
 
 // MARK: - Hotkey

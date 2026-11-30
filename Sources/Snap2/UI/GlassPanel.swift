@@ -24,6 +24,10 @@ final class GlassPanel: NSPanel {
         becomesKeyOnlyIfNeeded = true
         ignoresMouseEvents = false
 
+        // HUD 面板固定使用深色毛玻璃外观：内部图标/文字统一为浅色前景，
+        // 锁定 darkAqua 确保在 macOS 浅色模式和纯白文档背景上同样具备高对比度。
+        appearance = NSAppearance(named: .darkAqua)
+
         // 强制 P3 色彩空间：CopyToast 会在面板里展示截图缩略图（NSImage 自带 P3 ICC），
         // backing colorspace 若落到 sRGB，饱和色会 gamut-clip 变暗发灰。
         // 详细背景见 PanelFX.adoptDisplayP3。

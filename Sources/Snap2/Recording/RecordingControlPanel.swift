@@ -22,8 +22,8 @@ final class RecordingControlPanel {
     private var startedAt: Date?
 
     init() {
-        let size = NSSize(width: 156, height: 44)
-        panel = GlassPanel(size: size, cornerRadius: Glass.radiusCard, level: .statusBar + 1)
+        let size = NSSize(width: 164, height: 40)
+        panel = GlassPanel(size: size, cornerRadius: 20, level: .statusBar + 1)
 
         let host = panel.contentBox
 
@@ -35,7 +35,7 @@ final class RecordingControlPanel {
         host.addSubview(recordDot)
 
         // 中间时长 label——等宽字体保证位数变化不抖
-        timeLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .semibold)
+        timeLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .semibold)
         timeLabel.textColor = .white
         timeLabel.alignment = .center
         timeLabel.backgroundColor = .clear
@@ -43,6 +43,9 @@ final class RecordingControlPanel {
         timeLabel.isEditable = false
         timeLabel.translatesAutoresizingMaskIntoConstraints = false
         host.addSubview(timeLabel)
+
+        let divider = Glass.separator(height: 16)
+        host.addSubview(divider)
 
         // 右侧红色停止按钮
         stopButton.accentColor = .systemRed
@@ -52,14 +55,17 @@ final class RecordingControlPanel {
         host.addSubview(stopButton)
 
         NSLayoutConstraint.activate([
-            recordDot.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 14),
+            recordDot.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 15),
             recordDot.centerYAnchor.constraint(equalTo: host.centerYAnchor),
             recordDot.widthAnchor.constraint(equalToConstant: 8),
             recordDot.heightAnchor.constraint(equalToConstant: 8),
 
             timeLabel.leadingAnchor.constraint(equalTo: recordDot.trailingAnchor, constant: 8),
-            timeLabel.trailingAnchor.constraint(equalTo: stopButton.leadingAnchor, constant: -8),
+            timeLabel.trailingAnchor.constraint(equalTo: divider.leadingAnchor, constant: -10),
             timeLabel.centerYAnchor.constraint(equalTo: host.centerYAnchor),
+
+            divider.trailingAnchor.constraint(equalTo: stopButton.leadingAnchor, constant: -6),
+            divider.centerYAnchor.constraint(equalTo: host.centerYAnchor),
 
             stopButton.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -8),
             stopButton.centerYAnchor.constraint(equalTo: host.centerYAnchor),

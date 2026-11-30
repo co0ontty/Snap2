@@ -285,30 +285,22 @@ final class RecordingSelectionView: NSView {
         delegate?.recordingSelectionDidConfirm(self, selectionInView: selectionRect, screen: screen)
     }
 
-    // MARK: - 确认条（开始 / 取消）
+    // MARK: - 确认条（开始录屏 / 取消）
 
     private func showConfirmToolbar() {
         if confirmPanel != nil { return }
-        let height: CGFloat = 38
-        let width: CGFloat = 158  // 适配两个按钮 + 间距
+        let height: CGFloat = 40
+        let width: CGFloat = 156
 
         let panel = GlassPanel(size: NSSize(width: width, height: height),
-                               cornerRadius: Glass.radiusCard)
+                               cornerRadius: Glass.radiusToolbar)
         let host = panel.contentBox
 
-        let startBtn = GlassButton(symbol: "record.circle",
-                                    size: 28,
-                                    tooltip: "开始录屏 (Enter)")
-        startBtn.accentColor = .systemRed
-        startBtn.target = self
-        startBtn.action = #selector(startTapped)
+        // 整颗红色胶囊按钮：图标与「开始录屏」文字一并可点击，解决原标签点击无响应问题
+        let startPill = RecordingStartPillButton(tooltip: "开始录屏 (Enter)")
+        startPill.onClick = { [weak self] in self?.startTapped() }
 
-        let startLabel = NSTextField(labelWithString: "开始")
-        startLabel.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        startLabel.textColor = .white
-        startLabel.backgroundColor = .clear
-        startLabel.isBezeled = false
-        startLabel.isEditable = false
+        let sep = Glass.separator(height: 18)
 
         let cancelBtn = GlassButton(symbol: "xmark",
                                     size: 28,
@@ -316,11 +308,11 @@ final class RecordingSelectionView: NSView {
         cancelBtn.target = self
         cancelBtn.action = #selector(cancelTapped)
 
-        let stack = NSStackView(views: [startBtn, startLabel, cancelBtn])
+        let stack = NSStackView(views: [startPill, sep, cancelBtn])
         stack.orientation = .horizontal
         stack.spacing = 8
         stack.alignment = .centerY
-        stack.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
         stack.translatesAutoresizingMaskIntoConstraints = false
         host.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -437,5 +429,93 @@ final class RecordingSelectionView: NSView {
             }
         }
         addCursorRect(bounds, cursor: .crosshair)
+    }
+}
+
+// MARK: - 录屏确认条主动作胶囊按钮
+
+private final class RecordingStartPillButton: NSView {
+    var onClick: (() -> Void)?
+
+    private let bgLayer = CALayer()
+    private var trackingArea: NSTrackingArea?
+    private var isHovered = false
+    private var isPressed = false
+
+    init(tooltip: String) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+
+        bgLayer.cornerRadius = Glass.radiusButton
+        bgLayer.cornerCurve = .continuous
+        layer?.addSublayer(bgLayer)
+
+        let icon = NSImageView()
+        icon.image = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
+        icon.contentTintColor = .white
+        icon.translatesAutoresizingMaskIntoConstraints = false
+
+        let label = NSTextField(labelWithString: "开始录屏")
+        label.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        label.textColor = .white
+        label.backgroundColor = .clear
+        label.isBezeled = false
+        label.isEditable = false
+        label.translatesAutoresizingMaskIntoConstraints = false
+
+        let stack = NSStackView(views: [icon, label])
+        stack.orientation = .horizontal
+        stack.spacing = 5
+        stack.alignment = .centerY
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 26),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+        ])
+
+        self.toolTip = tooltip
+        refresh()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        bgLayer.frame = bounds
+        CATransaction.commit()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        rebuildHoverTrackingArea(existing: &trackingArea,
+                                 options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect, .cursorUpdate])
+    }
+
+    override func cursorUpdate(with event: NSEvent) { NSCursor.pointingHand.set() }
+    override func mouseEntered(with event: NSEvent) { isHovered = true; refresh() }
+    override func mouseExited(with event: NSEvent)  { isHovered = false; isPressed = false; refresh() }
+    override func mouseDown(with event: NSEvent)    { isPressed = true; refresh() }
+    override func mouseUp(with event: NSEvent) {
+        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        isPressed = false
+        refresh()
+        if inside { onClick?() }
+    }
+
+    private func refresh() {
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(Glass.animDuration)
+        let alpha: CGFloat = isPressed ? 0.96 : (isHovered ? 0.88 : 0.78)
+        bgLayer.backgroundColor = NSColor.systemRed.withAlphaComponent(alpha).cgColor
+        CATransaction.commit()
     }
 }

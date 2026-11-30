@@ -647,20 +647,22 @@ final class SelectionView: NSView {
     /// 等不到冻结时的兜底：在 overlay 上直接发 SCK 截图（旧路径）。
     private func fallbackToCaptureInline(screen: NSScreen, completion: (() -> Void)?) {
         // polling 期间用户可能已 Esc 关掉 overlay
-        guard window != nil else { return }
-        let screenFrame = screen.frame
-        let captureRect = NSRect(
-            x: screenFrame.origin.x + selectionRect.origin.x,
-            y: screenFrame.origin.y + selectionRect.origin.y,
-            width: selectionRect.width,
-            height: selectionRect.height
-        )
-        CaptureManager.shared.captureInline(rect: captureRect, screen: screen) { [weak self] cgImage, pointSize in
+        guard let window else { return }
+        // 预览也使用裁切后的范围，避免将屏内画面拉伸到跨屏选区。
+        let screenInView = convert(window.convertFromScreen(screen.frame), from: nil)
+        let clippedSelection = selectionRect.intersection(screenInView)
+        guard !clippedSelection.isEmpty else {
+            CaptureManager.shared.cancelCapture()
+            return
+        }
+        let captureRect = window.convertToScreen(convert(clippedSelection, to: nil))
+        CaptureManager.shared.captureInline(selectionOnScreen: captureRect, screen: screen) { [weak self] cgImage, pointSize in
             guard let self = self else { return }
             guard let cgImage = cgImage else {
                 CaptureManager.shared.cancelCapture()
                 return
             }
+            self.selectionRect = clippedSelection
             self.capturedCGImage = cgImage
             self.capturedImage = NSImage(cgImage: cgImage, size: pointSize)
             self.mosaicCache.removeAll()
@@ -1599,12 +1601,10 @@ extension SelectionView: GlassToolbarDelegate {
     /// 工具栏录制按钮：把当前选区交给 RecordingManager 直接录屏，
     /// 期间标注不会被保留（视频只录原始画面）。
     private func performRecordSelection() {
-        guard mode == .annotating else { return }
-        // 用 OverlayWindow.targetScreen 而不是 window?.screen——后者在 overlay 拆解期间可能瞬时返回 nil
-        let screen: NSScreen? = (window as? OverlayWindow)?.targetScreen ?? window?.screen
-        guard let screen = screen else { return }
-        // 捕获 rect / screen 后再拆 overlay，避免拆窗后丢失关联
-        let rect = selectionRect
+        guard mode == .annotating, let window else { return }
+        // 用 overlay 创建时关联的屏，不在拆窗后重新猜测显示器。
+        guard let screen = (window as? OverlayWindow)?.targetScreen ?? window.screen else { return }
+        let rect = window.convertToScreen(convert(selectionRect, to: nil))
         // 成功路径（用户主动转录屏）：editPin 时旧钉图销毁，避免录屏期间桌面又冒出来
         CaptureManager.shared.finishAndCloseDiscardingEditedPin()
         // 派发到下一轮 runloop：让 overlay orderOut 完成、SCStream 旧会话释放后再启动新流

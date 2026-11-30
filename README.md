@@ -15,7 +15,7 @@
 
 ## 系统要求
 
-- macOS 14 (Sonoma) 或更高版本
+- macOS 12.3 (Monterey) 或更高版本（包含 macOS 13.7.8）
 - Apple Silicon 或 Intel
 
 ## 安装
@@ -61,7 +61,31 @@ make app
 ./build_dmg.sh
 ```
 
-构建依赖：Xcode Command Line Tools、Python 3 + Pillow（用于生成图标）。
+构建依赖：支持 Swift 5.9 或更新版本的 Xcode Command Line Tools、Python 3 + Pillow（用于生成图标）。构建工具版本与运行系统要求独立，产物最低支持 macOS 12.3。
+
+### 兼容性检查
+
+```bash
+# 双架构 API 可用性检查，并核对已有二进制的最低系统版本
+scripts/check_macos_compatibility.sh
+
+# 可选：宿主已有屏幕录制权限时，实测旧系统单帧捕获与默认分支
+# 不保存屏幕内容；无权限时退出 77，不主动弹出授权请求
+scripts/test_screen_capture.sh
+```
+
+以现有核心捕获引擎 ScreenCaptureKit 的最低版本 12.3 为兼容下限，不单为新系统的辅助能力提高门槛：
+
+| 系统 | 截图、标注、区域录屏 | 系统音频 | 应用内自启动开关 |
+| --- | --- | --- | --- |
+| macOS 12.3–12.x | 支持；录屏仅视频 | 系统 API 不支持 | 在系统偏好设置 → 用户与群组 → 登录项中手动添加 |
+| macOS 13+ | 支持 | 支持 | 支持 |
+
+macOS 14+ 使用 `SCScreenshotManager`；12.3–13.x 使用 `SCStream` 的首个完整画面，保留自身窗口排除、Retina 分辨率和广色域配置。授权引导按系统版本打开新版系统设置或旧版系统偏好设置；动效在 12.3–13.x 使用主线程 Timer，14+ 使用 display link；减弱动态效果时不做位置/缩放动画。
+
+更低系统缺少当前核心录屏引擎，需要独立的捕获后端，不作未经验证的支持声明。
+
+编译检查不代替旧系统实测。在 macOS 12.3 与 13.7.8 上还需验证首次授权、快捷键截图、标注/复制/保存/钉图、区域录屏及对应系统的音频行为；多显示器需分别检查。当前验证记录与待验收项见 [`docs/macos-compatibility.md`](docs/macos-compatibility.md)。
 
 ## 发布流程
 

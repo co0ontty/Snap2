@@ -69,10 +69,12 @@ final class RecordingManager: NSObject {
             return
         }
 
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else { return }
         state = .pickingRegion
         NSCursor.crosshair.push()
 
-        for screen in NSScreen.screens {
+        for screen in screens {
             let overlay = OverlayWindow(screen: screen)
             // 替换 contentView 为录屏取景视图
             let picker = RecordingSelectionView(frame: overlay.contentRect(forFrameRect: overlay.frame))
@@ -90,7 +92,7 @@ final class RecordingManager: NSObject {
     /// 跳过取景阶段，直接以外部已确定的选区开始录屏。
     /// 用于"截图框选后切到录屏"的快捷路径——调用方需保证：
     ///   - 自己已经把任何持有屏幕的截图 overlay 关闭（避免被录进 SCStream）
-    ///   - rect 是 *overlay 视图坐标* / `screen` 是 rect 所在屏（与 RecordingSelectionView 同义）
+    ///   - rect 是 AppKit 全局屏幕坐标，screen 是选区所在的显示器
     func startRecordingForRegion(_ rect: NSRect, on screen: NSScreen) {
         guard state == .idle else { return }
         guard !CaptureManager.shared.isCapturing else {
@@ -100,10 +102,11 @@ final class RecordingManager: NSObject {
         // beginRecording 期望 state == .pickingRegion 才会真正启动；
         // 这里手动满足前置条件，复用相同的"取景确认 → 启动 SCStream"路径。
         state = .pickingRegion
-        beginRecording(selectionInView: rect, screen: screen)
+        beginRecording(selectionOnScreen: rect, screen: screen)
     }
 
     private func closeAllOverlays() {
+        guard !overlayWindows.isEmpty else { return }
         NSCursor.pop()
         for w in overlayWindows {
             (w.contentView as? RecordingSelectionView)?.prepareForClose()
@@ -115,24 +118,12 @@ final class RecordingManager: NSObject {
 
     // MARK: - 启动录制（取景确认后）
 
-    private func beginRecording(selectionInView rect: NSRect, screen: NSScreen) {
+    private func beginRecording(selectionOnScreen rect: NSRect, screen: NSScreen) {
         guard state == .pickingRegion else { return }
 
-        // 选区视图坐标 → 屏幕坐标（与 CaptureManager.captureInline 同源换算逻辑）
-        let mainScreenHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
-        let screenOriginX = screen.frame.origin.x + rect.origin.x
-        let screenOriginY = screen.frame.origin.y + rect.origin.y
-        let sourceRect = CGRect(
-            x: screenOriginX,
-            y: mainScreenHeight - screenOriginY - rect.height,
-            width: rect.width,
-            height: rect.height
-        )
-
-        let backingScale = screen.backingScaleFactor
-        let pixelW = Int(round(rect.width * backingScale))
-        let pixelH = Int(round(rect.height * backingScale))
-        guard pixelW > 0, pixelH > 0 else {
+        guard let region = DisplayCaptureRegion(selectionOnScreen: rect,
+                                                screenFrame: screen.frame,
+                                                backingScale: screen.backingScaleFactor) else {
             cancelPickingDueToInvalidRegion()
             return
         }
@@ -142,13 +133,20 @@ final class RecordingManager: NSObject {
         closeAllOverlays()
 
         let outputURL = computeOutputURL()
-        let includesAudio = UserDefaults.standard.object(forKey: UDKey.recordingCapturesSystemAudio) as? Bool ?? true
+        // ScreenCaptureKit 视频从 12.3 可用，系统音频从 13.0 才可用。
+        // 旧系统只建视频轨，不能留下永远收不到数据的音频 writer input。
+        let includesAudio: Bool
+        if #available(macOS 13.0, *) {
+            includesAudio = UserDefaults.standard.object(forKey: UDKey.recordingCapturesSystemAudio) as? Bool ?? true
+        } else {
+            includesAudio = false
+        }
 
         let writer: RecordingVideoWriter
         do {
             writer = try RecordingVideoWriter(outputURL: outputURL,
-                                               pixelWidth: pixelW,
-                                               pixelHeight: pixelH,
+                                               pixelWidth: region.pixelWidth,
+                                               pixelHeight: region.pixelHeight,
                                                includesAudio: includesAudio)
             try writer.startWriting()
         } catch {
@@ -171,8 +169,7 @@ final class RecordingManager: NSObject {
                     self.writer = nil
                     return
                 }
-                guard let display = content.displays.first(where: { $0.displayID == screenDisplayID })
-                        ?? content.displays.first else {
+                guard let display = content.displays.first(where: { $0.displayID == screenDisplayID }) else {
                     throw NSError(domain: "RecordingManager",
                                   code: -10,
                                   userInfo: [NSLocalizedDescriptionKey: "找不到匹配的 SCDisplay"])
@@ -189,9 +186,9 @@ final class RecordingManager: NSObject {
                                               exceptingWindows: [])
 
                 let config = SCStreamConfiguration()
-                config.sourceRect = sourceRect
-                config.width = pixelW
-                config.height = pixelH
+                config.sourceRect = region.sourceRect
+                config.width = region.pixelWidth
+                config.height = region.pixelHeight
                 config.scalesToFit = false
                 config.showsCursor = true  // 录屏一般要看到鼠标——后续可做开关
                 config.pixelFormat = kCVPixelFormatType_32BGRA
@@ -199,14 +196,14 @@ final class RecordingManager: NSObject {
                 // 30fps 上限——minimumFrameInterval 是最小帧间隔，等价于上限 fps
                 config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
                 config.queueDepth = 6
-                if includesAudio {
+                if #available(macOS 13.0, *), includesAudio {
                     config.capturesAudio = true
                     config.excludesCurrentProcessAudio = true  // 防自循环（toast 提示音等）
                 }
 
                 let stream = SCStream(filter: filter, configuration: config, delegate: self)
                 try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: self.videoOutputQueue)
-                if includesAudio {
+                if #available(macOS 13.0, *), includesAudio {
                     try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: self.audioOutputQueue)
                 }
 
@@ -353,7 +350,12 @@ extension RecordingManager: RecordingSelectionViewDelegate {
     func recordingSelectionDidConfirm(_ view: RecordingSelectionView,
                                       selectionInView rect: NSRect,
                                       screen: NSScreen) {
-        beginRecording(selectionInView: rect, screen: screen)
+        guard let window = view.window else {
+            cancelPickingDueToInvalidRegion()
+            return
+        }
+        let selectionOnScreen = window.convertToScreen(view.convert(rect, to: nil))
+        beginRecording(selectionOnScreen: selectionOnScreen, screen: screen)
     }
 
     func recordingSelectionDidCancel(_ view: RecordingSelectionView) {
@@ -407,14 +409,12 @@ extension RecordingManager: SCStreamOutput {
                 return
             }
             writer?.append(videoBuffer: sampleBuffer)
-        case .audio:
-            writer?.append(audioBuffer: sampleBuffer)
-        // 不写 case .microphone：该枚举值是 macOS 15 SDK 才有的，CI 的 macos-14
-        // runner 编译时会报 has no member 'microphone'。本 app 不采集麦克风，
-        // 其余输出一律丢弃——用普通 default 而非 @unknown default，因为在新 SDK
-        // 里 .microphone 是已知 case，@unknown default 仍会触发 exhaustive 警告。
+        // .audio 从 13.0 才可用，不能在面向 12.3 的 switch 中无条件引用。
+        // 不采集麦克风，其余新增输出类型也一律丢弃。
         default:
-            break
+            if #available(macOS 13.0, *), type == .audio {
+                writer?.append(audioBuffer: sampleBuffer)
+            }
         }
     }
 }

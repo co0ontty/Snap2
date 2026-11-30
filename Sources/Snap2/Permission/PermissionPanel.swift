@@ -3,10 +3,7 @@ import Foundation
 
 /// 系统设置里要引导用户去授权的具体隐私面板。
 ///
-/// 用 macOS 13+ 新版 System Settings 的 URL scheme：
-/// `x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?<anchor>`
-/// 旧版 `com.apple.preference.security` 在 Ventura 之后已经不被推荐，部分系统下
-/// 会跳到「隐私与安全性」根页而不是具体分类。
+/// 按系统版本选择系统设置 / 系统偏好设置的 URL scheme，避免旧系统打不开新版面板。
 enum PermissionPanel: String, CaseIterable, Sendable {
     case screenRecording = "Privacy_ScreenCapture"
     case accessibility = "Privacy_Accessibility"
@@ -20,8 +17,13 @@ enum PermissionPanel: String, CaseIterable, Sendable {
     }
 
     var settingsURL: URL {
-        guard let url = URL(string:
-            "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(rawValue)") else {
+        let pane: String
+        if #available(macOS 13.0, *) {
+            pane = "com.apple.settings.PrivacySecurity.extension"
+        } else {
+            pane = "com.apple.preference.security"
+        }
+        guard let url = URL(string: "x-apple.systempreferences:\(pane)?\(rawValue)") else {
             preconditionFailure("无效的系统设置 URL: \(rawValue)")
         }
         return url

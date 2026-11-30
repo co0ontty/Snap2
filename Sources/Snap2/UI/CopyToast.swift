@@ -42,49 +42,57 @@ final class CopyToast {
 
         // 缩略图容器 56×40 长方形，按原图比例 .scaleProportionallyDown 保留宽高比，
         // 避免长截图/超宽截图被压成方块看不清。
-        let thumbBoxW: CGFloat = 56
-        let thumbBoxH: CGFloat = 40
-        let size = NSSize(width: 280, height: 68)
+        let size = NSSize(width: 284, height: 66)
         let panel = GlassPanel(size: size, cornerRadius: Glass.radiusCard, level: .floating)
-
         let host = panel.contentBox
 
-        let thumbY = (size.height - thumbBoxH) / 2
-        let thumb = NSImageView(frame: NSRect(x: 14, y: thumbY,
-                                              width: thumbBoxW, height: thumbBoxH))
+        let thumb = NSImageView()
         thumb.imageScaling = .scaleProportionallyDown
         thumb.imageAlignment = .alignCenter
         thumb.image = image
         thumb.wantsLayer = true
         thumb.layer?.cornerRadius = 6
+        thumb.layer?.cornerCurve = .continuous
         thumb.layer?.masksToBounds = true
+        thumb.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.06).cgColor
         thumb.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
         thumb.layer?.borderWidth = 1
+        thumb.translatesAutoresizingMaskIntoConstraints = false
         host.addSubview(thumb)
 
-        let textLeft: CGFloat = 14 + thumbBoxW + 12
-        let textWidth = size.width - textLeft - 14
-
-        // 主标签
         let title = NSTextField(labelWithString: message)
         title.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         title.textColor = .white
         title.backgroundColor = .clear
         title.isBezeled = false
         title.isEditable = false
-        title.frame = NSRect(x: textLeft, y: 34, width: textWidth, height: 18)
-        host.addSubview(title)
+        title.lineBreakMode = .byTruncatingTail
 
-        // 副标签
         let sub = NSTextField(labelWithString: subtitle)
         sub.font = NSFont.systemFont(ofSize: 11, weight: .regular)
-        sub.textColor = NSColor.white.withAlphaComponent(0.65)
+        sub.textColor = NSColor.white.withAlphaComponent(0.68)
         sub.backgroundColor = .clear
         sub.isBezeled = false
         sub.isEditable = false
         sub.lineBreakMode = .byTruncatingMiddle
-        sub.frame = NSRect(x: textLeft, y: 14, width: textWidth, height: 16)
-        host.addSubview(sub)
+
+        let textStack = NSStackView(views: [title, sub])
+        textStack.orientation = .vertical
+        textStack.spacing = 2
+        textStack.alignment = .leading
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(textStack)
+
+        NSLayoutConstraint.activate([
+            thumb.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 13),
+            thumb.centerYAnchor.constraint(equalTo: host.centerYAnchor),
+            thumb.widthAnchor.constraint(equalToConstant: 56),
+            thumb.heightAnchor.constraint(equalToConstant: 40),
+
+            textStack.leadingAnchor.constraint(equalTo: thumb.trailingAnchor, constant: 12),
+            textStack.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -14),
+            textStack.centerYAnchor.constraint(equalTo: host.centerYAnchor),
+        ])
 
         // 屏幕右上角（与 macOS 系统通知方向一致），从上方滑入 + 渐显
         let origin = PanelFX.topRightOrigin(panelSize: size, in: screen, margin: 24)

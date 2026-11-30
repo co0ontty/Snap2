@@ -105,6 +105,7 @@ final class GlassToolbar: NSView {
         ])
 
         // 1. 工具组
+        var lastInGroup: NSView?
         for tool in AnnotationToolType.allCases {
             let btn = GlassButton(symbol: tool.symbolName,
                                   size: Glass.buttonSize,
@@ -114,28 +115,42 @@ final class GlassToolbar: NSView {
             btn.identifier = NSUserInterfaceItemIdentifier(rawValue: "tool.\(tool.rawValue)")
             toolButtons[tool] = btn
             stack.addArrangedSubview(btn)
+            lastInGroup = btn
         }
-        stack.addArrangedSubview(Glass.separator(height: 18))
+        let sep1 = Glass.separator(height: 18)
+        if let last = lastInGroup { stack.setCustomSpacing(Glass.sectionSpacing, after: last) }
+        stack.addArrangedSubview(sep1)
+        stack.setCustomSpacing(Glass.sectionSpacing, after: sep1)
 
         // 2. 颜色组
+        lastInGroup = nil
         for color in AnnotationPalette.colors {
             let sw = GlassColorSwatch(color: color, diameter: 22)
             sw.target = self
             sw.action = #selector(colorTapped(_:))
             colorButtons.append(sw)
             stack.addArrangedSubview(sw)
+            lastInGroup = sw
         }
-        stack.addArrangedSubview(Glass.separator(height: 18))
+        let sep2 = Glass.separator(height: 18)
+        if let last = lastInGroup { stack.setCustomSpacing(Glass.sectionSpacing, after: last) }
+        stack.addArrangedSubview(sep2)
+        stack.setCustomSpacing(Glass.sectionSpacing, after: sep2)
 
         // 3. 线宽组
+        lastInGroup = nil
         for level in LineWidthLevel.allCases {
             let dot = WidthDot(level: level)
             dot.target = self
             dot.action = #selector(widthTapped(_:))
             widthButtons[level] = dot
             stack.addArrangedSubview(dot)
+            lastInGroup = dot
         }
-        stack.addArrangedSubview(Glass.separator(height: 18))
+        let sep3 = Glass.separator(height: 18)
+        if let last = lastInGroup { stack.setCustomSpacing(Glass.sectionSpacing, after: last) }
+        stack.addArrangedSubview(sep3)
+        stack.setCustomSpacing(Glass.sectionSpacing, after: sep3)
 
         // 4. 操作组
         let actions: [(String, String, Selector)] = [
@@ -145,14 +160,21 @@ final class GlassToolbar: NSView {
             ("pin.fill", "钉在桌面 (⌘P)", #selector(pinTapped)),
             ("record.circle", "录制选区", #selector(recordTapped)),
         ]
+        lastInGroup = nil
         for (sym, tip, sel) in actions {
             let b = GlassButton(symbol: sym, size: Glass.buttonSize, tooltip: tip)
             b.target = self
             b.action = sel
             stack.addArrangedSubview(b)
+            lastInGroup = b
         }
 
-        // 关闭按钮单独样式（红 tint，始终染色）
+        // 关闭按钮独立分组（分隔线 + 柔和红底，防止与录制按钮误触）
+        let sep4 = Glass.separator(height: 18)
+        if let last = lastInGroup { stack.setCustomSpacing(Glass.sectionSpacing, after: last) }
+        stack.addArrangedSubview(sep4)
+        stack.setCustomSpacing(Glass.sectionSpacing, after: sep4)
+
         let closeBtn = GlassButton(symbol: "xmark", size: Glass.buttonSize, tooltip: "关闭 (Esc)")
         closeBtn.accentColor = .systemRed
         closeBtn.isDestructive = true
@@ -225,7 +247,7 @@ final class GlassToolbar: NSView {
         let widthsCount = LineWidthLevel.allCases.count
         // 操作按钮数 = actions 数组 + 1 个独立 close
         let buttonsAfterWidth = Self.actionsCount + 1
-        let separatorsCount = 3 // 工具｜颜色｜线宽｜操作
+        let separatorsCount = 4 // 工具｜颜色｜线宽｜操作｜关闭
 
         let toolsW = CGFloat(toolsCount) * Glass.buttonSize
         let colorsW = CGFloat(colorsCount) * 22
@@ -233,9 +255,12 @@ final class GlassToolbar: NSView {
         let actionsW = CGFloat(buttonsAfterWidth) * Glass.buttonSize
         let separatorsW = CGFloat(separatorsCount) * 1
 
-        // stack 子视图总数 - 1 = spacing 数
+        // 4 条分隔线两侧使用 sectionSpacing，其余组内间隙使用 groupSpacing
         let totalItems = toolsCount + colorsCount + widthsCount + buttonsAfterWidth + separatorsCount
-        let spacingsW = Glass.groupSpacing * CGFloat(max(0, totalItems - 1))
+        let sectionGapsCount = separatorsCount * 2
+        let groupGapsCount = max(0, (totalItems - 1) - sectionGapsCount)
+        let spacingsW = Glass.groupSpacing * CGFloat(groupGapsCount)
+            + Glass.sectionSpacing * CGFloat(sectionGapsCount)
 
         let pad = Self.toolbarPadding * 2
         return toolsW + colorsW + widthsW + actionsW + separatorsW + spacingsW + pad
